@@ -66,3 +66,26 @@ target
 ```
 
 策略文件不包含 `dns`、`real_ip`、`alive_probe` 任务。
+
+## 基础模板格式（Intent-based）
+
+`strategies/base/` 下的基础模板使用 intent-based 格式，只存过滤条件，不写采集器专属语法：
+
+```json
+{
+  "intents": [
+    {
+      "purpose": "主域名测绘",
+      "priority": "high",
+      "size": 100,
+      "filters": {
+        "domain": "{{root_domain}}"
+      }
+    }
+  ]
+}
+```
+
+`render_strategy_variables` 在变量替换后自动调用 `osint_ai/collectors/query_builder.expand_intents`，将每个 intent 展开为 FOFA 和 Quake task，已有的 `tasks` 字段不受影响（向后兼容）。
+
+新增采集器只需在 `query_builder.py` 用 `@register` 注册一个方言函数，无需修改任何模板文件。

@@ -136,6 +136,55 @@ collect-agent.check_env
 
 教育类目标可先用 `strategy-agent.build_strategy_from_template` 读取 `strategies/base/education.json` 模板生成 FOFA/Quake query 补充策略，再按需要叠加 memory hints。DNS、real_ip、alive_probe 不写入模板，由 collect workflow 在测绘结果返回后统一执行。
 
+## 策略模板格式（Intent-based）
+
+`strategies/base/` 下的基础模板使用 intent-based 格式，只保存过滤条件关键字，不写采集器专属语法：
+
+```json
+{
+  "intents": [
+    {
+      "purpose": "主域名测绘",
+      "priority": "high",
+      "size": 100,
+      "filters": {
+        "domain": "{{root_domain}}"
+      }
+    },
+    {
+      "purpose": "认证入口测绘",
+      "priority": "high",
+      "size": 50,
+      "filters": {
+        "domain": "{{root_domain}}",
+        "title_any": ["统一身份认证", "登录", "SSO", "CAS"]
+      }
+    }
+  ]
+}
+```
+
+`agents/strategy_agent/strategy_library.render_strategy_variables` 在渲染变量后自动调用 `osint_ai/collectors/query_builder.py` 将每个 intent 展开为 FOFA 和 Quake 的具体 task，无需手动维护采集器语法。
+
+### 支持的 filter 字段
+
+| 字段 | 说明 | FOFA 语法 | Quake 语法 |
+|------|------|-----------|------------|
+| `domain` | 主域名 | `domain="{value}"` | `domain:"{value}"` |
+| `title` | 页面标题（单值） | `title="{value}"` | `title:"{value}"` |
+| `title_any` | 页面标题（多值 OR） | `(title="a" \|\| title="b")` | `(title:"a" OR title:"b")` |
+| `body` | 响应体 | `body="{value}"` | `response:"{value}"` |
+| `cert` | 证书字段 | `cert="{value}"` | `cert:"{value}"` |
+| `server` | Server 响应头 | `server="{value}"` | `server:"{value}"` |
+| `port` | 端口 | `port="{value}"` | `port:{value}` |
+| `protocol` | 协议 | `protocol="{value}"` | `service:"{value}"` |
+| `country` | 国家 | `country="{value}"` | `country:"{value}"` |
+| `ip` | IP 地址 | `ip="{value}"` | `ip:"{value}"` |
+
+### 新增采集器
+
+在 `osint_ai/collectors/query_builder.py` 中实现 `_build_<name>` 并用 `@register("<name>")` 注册，所有使用 intent 格式的模板自动支持新采集器，无需改动模板文件。
+
 策略学习不只是统计 FOFA/Quake query 好坏，也会维护分类策略特征库：
 
 - AI/Skill 先生成 `keyword_candidates`，代码不维护固定业务关键词表。

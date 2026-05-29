@@ -86,6 +86,30 @@ WAF 资产规则：
 - 第三方源 + alive_probe：`+0.20`
 - alive_probe 单源保持高分逻辑
 
+## Query Builder（intent → 采集器语法）
+
+`osint_ai/collectors/query_builder.py` 把策略模板中的抽象 filter 转换为采集器专属 query 语法，解耦策略描述与平台语法。
+
+核心函数：
+
+```python
+build_query(collector: str, filters: dict) -> str
+expand_intent(intent: dict, collectors: list | None) -> list[dict]
+expand_intents(intents: list, collectors: list | None) -> list[dict]
+```
+
+注册新采集器：
+
+```python
+@register("hunter")
+def _build_hunter(filters: dict) -> str:
+    return " && ".join(_hunter_field(k, v) for k, v in filters.items())
+```
+
+新增 filter 字段：在 `_fofa_field` 和 `_quake_field` 中各加一个 `if key == "新字段"` 分支即可。
+
+`strategy_library.render_strategy_variables` 在变量替换后自动调用 `expand_intents`，将 `intents` 展开为 `tasks`，兼容旧的纯 `tasks` 格式。
+
 ## 测绘后全量验证
 
 dev/full 的 strategy 任务只包含 FOFA/Quake query。FOFA/Quake 返回并进入本轮结果集的资产，会统一追加 DNS、real_ip、alive_probe 验证：
