@@ -1,0 +1,16 @@
+{
+  "target": "{{root_domain}}",
+  "target_type": "generic",
+  "target_category": "generic",
+  "description": "通用 FOFA/Quake query 模板。只用于测绘 query 生成，不包含 DNS、real_ip、alive_probe。",
+  "intents": [
+    {
+      "purpose": "主域名测绘",
+      "priority": "high",
+      "size": 100,
+      "filters": {
+        "domain": "{{root_domain}}"
+      }
+    }
+  ]
+}

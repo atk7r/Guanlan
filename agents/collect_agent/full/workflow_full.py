@@ -1,0 +1,126 @@
+"""Full collect workflow.
+
+full mode writes the main JSON consumed by report_agent.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, List
+
+from agents.collect_agent.asset_verification import query_tasks_only, verify_assets_async
+from osint_ai.ai.semantic_cleaner import clean_assets
+from osint_ai.ai.strategy_bridge import load_ai_strategy, validate_strategy_tasks
+from osint_ai.ai.strategy_generator import generate_tasks
+from osint_ai.config import Settings
+from osint_ai.dispatcher import async_dispatch_tasks
+from osint_ai.error_log import ErrorRecorder
+from osint_ai.schemas import Asset
+
+
+SCHEMA_VERSION = "1.0"
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+
+
+def run_full_workflow(args: argparse.Namespace, environment_summary: dict[str, Any]) -> dict[str, Any]:
+    """执行正式采集 workflow，返回 collect_result payload。"""
+    started_at = _utc_now()
+    target = _normalize_target(args.target)
+    timestamp = _make_timestamp()
+    result_path = PROJECT_ROOT / "output" / "collect_agent" / "full_results" / f"{target}_{timestamp}.json"
+    tasks = _load_tasks(args, target)
+    query_tasks = query_tasks_only(tasks)
+    memory_writer = MemoryResultWriter()
+    errors = ErrorRecorder()
+    settings = Settings.from_mode("full")
+    summary = asyncio.run(async_dispatch_tasks(query_tasks, settings=settings, writer=memory_writer, errors=errors))
+    verification_assets, verification_summary = asyncio.run(verify_assets_async(memory_writer.assets, settings))
+
+    current_assets: List[Asset] = clean_assets([*memory_writer.assets, *verification_assets])[: settings.max_assets]
+
+    finished_at = _utc_now()
+    payload = _base_payload(target, "full", created_at=started_at) | {
+        "updated_at": finished_at,
+        "runtime_check": environment_summary,
+        "strategy_summary": _strategy_summary(tasks, query_tasks, getattr(args, "strategy", None)),
+        "verification_summary": verification_summary,
+        "assets": [asset.to_dict() for asset in current_assets],
+        "errors": [record.__dict__ for record in errors.records],
+        "summary": {
+            "status": "ok",
+            "task_count": len(tasks),
+            "query_task_count": len(query_tasks),
+            "asset_count": len(current_assets),
+            "error_count": errors.failed_count,
+            "skipped_count": errors.skipped_count,
+            "success_tasks": summary.success_tasks,
+            "failed_tasks": summary.failed_tasks,
+            "skipped_tasks": summary.skipped_tasks,
+            "verification_summary": verification_summary,
+        },
+    }
+    _write_json(result_path, payload)
+    return payload | {"paths": {"collect_result": result_path.as_posix()}}
+
+
+def _load_tasks(args: argparse.Namespace, target: str) -> list[dict[str, Any]]:
+    if getattr(args, "strategy", None):
+        return load_ai_strategy(args.strategy)
+    return validate_strategy_tasks(generate_tasks(target, size=getattr(args, "size", 100)))
+
+
+class MemoryResultWriter:
+    """内存结果写入器，避免 full 默认产生 JSONL 训练文件。"""
+
+    def __init__(self) -> None:
+        self.assets: list[Asset] = []
+
+    async def write_assets(self, assets: list[Asset]) -> None:
+        self.assets.extend(assets)
+
+
+def _base_payload(target: str, mode: str, created_at: str | None = None) -> dict[str, Any]:
+    now = created_at or _utc_now()
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "created_at": now,
+        "updated_at": now,
+        "target": target,
+        "mode": mode,
+    }
+
+
+def _strategy_summary(tasks: list[dict[str, Any]], query_tasks: list[dict[str, Any]], strategy_path: str | None) -> dict[str, Any]:
+    collectors: dict[str, int] = {}
+    for task in tasks:
+        collector = str(task.get("collector") or "unknown")
+        collectors[collector] = collectors.get(collector, 0) + 1
+    return {
+        "strategy_path": strategy_path or "内置规则策略",
+        "task_count": len(tasks),
+        "query_task_count": len(query_tasks),
+        "collectors": collectors,
+    }
+
+
+def _write_json(path: str | Path, payload: dict[str, Any]) -> Path:
+    output_path = Path(path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    return output_path
+
+
+def _normalize_target(target: str) -> str:
+    return target.strip().lower().rstrip(".")
+
+
+def _make_timestamp() -> str:
+    return datetime.now().strftime("%Y-%m-%d_%H%M%S")
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")

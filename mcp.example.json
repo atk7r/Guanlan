@@ -1,0 +1,29 @@
+{
+  "mcpServers": {
+    "collect-agent": {
+      "command": "python",
+      "args": ["-m", "osint_mcp.collect_server.server"],
+      "cwd": "/path/to/osint_ai"
+    },
+    "report-agent": {
+      "command": "python",
+      "args": ["-m", "osint_mcp.report_server.server"],
+      "cwd": "/path/to/osint_ai"
+    },
+    "strategy-agent": {
+      "command": "python",
+      "args": ["-m", "osint_mcp.strategy_server.server"],
+      "cwd": "/path/to/osint_ai"
+    },
+    "strategy-learning-agent": {
+      "command": "python",
+      "args": ["-m", "osint_mcp.learning_server.server"],
+      "cwd": "/path/to/osint_ai"
+    },
+    "strategy-memory-agent": {
+      "command": "python",
+      "args": ["-m", "osint_mcp.memory_server.server"],
+      "cwd": "/path/to/osint_ai"
+    }
+  }
+}

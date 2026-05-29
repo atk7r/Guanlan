@@ -1,0 +1,82 @@
+"""strategy_learning_agent MCP server built with the official Python SDK."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from mcp.server.fastmcp import FastMCP
+
+from osint_mcp.learning_server import tools as mcp_tools
+
+
+mcp = FastMCP("strategy-learning-agent-mcp", json_response=True)
+
+
+@mcp.tool(description="strategy-learning-agent MCP 健康检查。指令示例：调用 ping，参数 {}。")
+def ping() -> dict[str, Any]:
+    return mcp_tools.ping()
+
+
+@mcp.tool(description="规范化 AI/Skill 生成的 learning profile，不内置业务关键词；支持 keyword_candidates，用于后续从已验证资产中学习关键词。指令示例：调用 build_learning_profile，参数 {\"ai_profile\": {\"high_value_keywords\": [\"统一身份认证\"], \"keyword_candidates\": [\"图书馆\", \"教务\"], \"pattern_markers\": [\"domain\"]}}。")
+def build_learning_profile(ai_profile: dict[str, Any]) -> dict[str, Any]:
+    return mcp_tools.build_learning_profile(ai_profile=ai_profile)
+
+
+@mcp.tool(description="从 dev/full collect JSON 文件学习 FOFA/Quake 策略效果和已验证资产关键词，输出 lessons，但不写入记忆库。指令示例：调用 learn_from_collect_json，参数 {\"target\": \"example.edu.cn\", \"target_type\": \"education\", \"collect_result_path\": \"output/collect_agent/dev_results/example.json\", \"learning_config\": {\"keyword_candidates\": [\"统一身份认证\", \"图书馆\"], \"pattern_markers\": [\"domain\"]}}。")
+def learn_from_collect_json(
+    target: str,
+    target_type: str,
+    collect_result_path: str,
+    region: str | None = None,
+    learning_config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    return mcp_tools.learn_from_collect_json(
+        target=target,
+        target_type=target_type,
+        collect_result_path=collect_result_path,
+        region=region,
+        learning_config=learning_config,
+    )
+
+
+@mcp.tool(description="从 dev/full collect JSON 文件学习策略效果和字段化特征，并立即合并到对应 target_category 的唯一策略特征库；不影响 collect workflow。指令示例：调用 learn_and_remember_from_collect_json，参数 {\"target\": \"example.edu.cn\", \"target_type\": \"education\", \"collect_result_path\": \"output/collect_agent/dev_results/example.json\", \"learning_config\": {\"keyword_candidates\": [\"统一身份认证\", \"图书馆\"], \"pattern_markers\": [\"domain\"]}}。")
+def learn_and_remember_from_collect_json(
+    target: str,
+    target_type: str,
+    collect_result_path: str,
+    region: str | None = None,
+    learning_config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    return mcp_tools.learn_and_remember_from_collect_json(
+        target=target,
+        target_type=target_type,
+        collect_result_path=collect_result_path,
+        region=region,
+        learning_config=learning_config,
+    )
+
+
+@mcp.tool(description="从传入的 collect JSON 对象学习 FOFA/Quake 策略效果和关键词，输出 lessons，但不写入记忆库。指令示例：调用 learn_from_collect_data，参数 {\"target\": \"example.edu.cn\", \"target_type\": \"education\", \"collect_result\": {\"assets\": []}, \"learning_config\": {\"keyword_candidates\": [\"统一身份认证\"]}}。")
+def learn_from_collect_data(
+    target: str,
+    target_type: str,
+    collect_result: dict[str, Any],
+    region: str | None = None,
+    learning_config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    return mcp_tools.learn_from_collect_data(
+        target=target,
+        target_type=target_type,
+        collect_result=collect_result,
+        region=region,
+        learning_config=learning_config,
+    )
+
+
+def main() -> int:
+    mcp.run(transport="stdio")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

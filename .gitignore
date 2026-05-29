@@ -1,0 +1,66 @@
+# Python cache/runtime
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local virtual environments
+.venv/
+venv/
+env/
+Lib/
+/Scripts/
+Include/
+pyvenv.cfg
+
+# Keep project scripts inside the source package/repository even on Windows
+!/scripts/
+!/scripts/security_check.py
+!/scripts/build_github_package.py
+
+# Local IDE/editor files
+.idea/
+.vscode/
+
+# Runtime cache and output
+.cache/
+output/
+logs/
+tmp/
+cache/
+*.tmp
+*.cache
+
+# Local target/profile/strategy artifacts
+profiles/
+strategies/generated/
+strategies/reviewed/
+examples/
+edu.txt
+targets*.txt
+targets*.csv
+targets*.xlsx
+targets*.xls
+targets*.json
+
+# Generated package artifacts
+dist/
+
+# Secrets
+.env
+.env.*
+*.key
+*.pem
+*.crt
+*.p12
+*.pfx
+
+# Local machine config (use mcp.example.json as reference)
+.mcp.json
+
+# macOS / editor noise
+.DS_Store
+.claude/
