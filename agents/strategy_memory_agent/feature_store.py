@@ -8,10 +8,14 @@ query terms into long-lived feature weights for the next strategy iteration.
 from __future__ import annotations
 
 from copy import deepcopy
-from typing import Any
+from typing import Any, Callable
 
 from agents.strategy_memory_agent.schemas import LessonRecord, utc_now_iso
 from agents.strategy_memory_agent.taxonomy import normalize_target_category
+
+# Injected term canonicalizer: (field, term) -> (canonical_key, decision).
+# None keeps the legacy behaviour where every distinct string is its own key.
+TermResolver = Callable[[str, str], "tuple[str, dict[str, Any]]"]
 
 
 FEATURE_FIELDS = (
@@ -65,7 +69,11 @@ def normalize_feature_store(data: dict[str, Any] | None, target_category: str) -
     return store
 
 
-def update_feature_store(store: dict[str, Any], lessons: list[LessonRecord]) -> dict[str, Any]:
+def update_feature_store(
+    store: dict[str, Any],
+    lessons: list[LessonRecord],
+    term_resolver: TermResolver | None = None,
+) -> dict[str, Any]:
     result = normalize_feature_store(store, str(store.get("target_category") or "generic"))
     changed = 0
     for lesson in lessons:
@@ -73,9 +81,12 @@ def update_feature_store(store: dict[str, Any], lessons: list[LessonRecord]) -> 
         for field_name, field_terms in terms.items():
             bucket = result["features"].setdefault(field_name, {})
             for term, count in field_terms.items():
-                feature = _feature_record(bucket.get(term), term, lesson)
+                canonical, decision = term_resolver(field_name, term) if term_resolver else (term, {"by": "identity"})
+                feature = _feature_record(bucket.get(canonical), canonical, lesson)
                 _update_feature(feature, lesson, count)
-                bucket[term] = feature
+                if canonical != term:
+                    _record_alias(feature, term, decision)
+                bucket[canonical] = feature
                 changed += 1
     now = utc_now_iso()
     result["updated_at"] = now
@@ -197,6 +208,20 @@ def _status_for_feature(feature: dict[str, Any]) -> str:
     if weight >= 0.65 or observations >= 3:
         return "active"
     return "candidate"
+
+
+def _record_alias(feature: dict[str, Any], variant: str, decision: dict[str, Any]) -> None:
+    """Record that *variant* was merged into this canonical feature (auditable)."""
+    text = str(variant or "").strip()
+    if not text or text == str(feature.get("value") or ""):
+        return
+    aliases = list(feature.get("aliases") or [])
+    if text not in aliases:
+        aliases.append(text)
+    feature["aliases"] = aliases[-30:]
+    log = list(feature.get("alias_log") or [])
+    log.append({"variant": text, "by": str(decision.get("by") or ""), "at": utc_now_iso()})
+    feature["alias_log"] = log[-30:]
 
 
 def _append_unique(feature: dict[str, Any], key: str, value: object, limit: int = 20) -> None:

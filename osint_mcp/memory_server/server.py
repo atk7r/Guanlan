@@ -18,8 +18,13 @@ def ping() -> dict[str, Any]:
 
 
 @mcp.tool(description="把 strategy-learning-agent 输出的 lessons 合并到对应 target_category 的唯一策略特征库文件；可新增目标类型关键词和字段化特征，也会更新权重、置信度、命中次数和状态。指令示例：调用 remember_lessons，参数 {\"lessons\": [{\"target\": \"example.edu.cn\", \"target_type\": \"education\", \"collector\": \"fofa\", \"pattern\": \"domain\", \"effect\": \"positive\", \"score\": 0.8, \"confidence\": 0.8, \"metrics\": {\"learned_query_terms\": {\"title\": {\"统一身份认证\": 2}}}, \"lesson\": \"教育类认证入口特征有效\"}]}。")
-async def remember_lessons(lessons: list[dict[str, Any]]) -> dict[str, Any]:
-    return await mcp_tools.remember_lessons_async(lessons=lessons)
+async def remember_lessons(lessons: list[dict[str, Any]], alias_map: dict[str, Any] | None = None) -> dict[str, Any]:
+    return await mcp_tools.remember_lessons_async(lessons=lessons, alias_map=alias_map)
+
+
+@mcp.tool(description="表层归一化的试跑：返回每个 target_category/字段下「代码无法确定性归并的残差新词」+「已有 canonical key」，作为 term_canonicalizer skill 的输入；不落盘。指令示例：调用 propose_canonicalization，参数 {\"lessons\": [...]}（lessons 结构同 remember_lessons）。")
+def propose_canonicalization(lessons: list[dict[str, Any]]) -> dict[str, Any]:
+    return mcp_tools.propose_canonicalization(lessons=lessons)
 
 
 @mcp.tool(description="从本地分类策略特征库检索 hints，供 strategy-agent 加权和补充 query；支持按 target_category 分类过滤，例如 education、enterprise、government、healthcare、research、generic。指令示例：调用 retrieve_strategy_hints，参数 {\"target_category\": \"education\", \"region\": \"cn\", \"limit\": 10}。")

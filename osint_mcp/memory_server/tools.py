@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import configparser
 import json
 from pathlib import Path
 from typing import Any
 
+from agents.strategy_memory_agent.canonicalizer import TermResolver, make_alias_map_resolver
 from agents.strategy_memory_agent.feature_store import (
+    _terms_from_lesson,
     empty_feature_store,
     feature_store_to_hints,
     normalize_feature_store,
@@ -19,6 +22,44 @@ from agents.strategy_memory_agent.taxonomy import normalize_target_category
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 MEMORY_DIR = PROJECT_ROOT / "output" / "strategy_memory_agent"
 FEATURE_DIR = MEMORY_DIR / "strategy_features"
+CONFIG_PATH = PROJECT_ROOT / "apps" / "config" / "config.ini"
+
+
+def _config() -> configparser.ConfigParser:
+    parser = configparser.ConfigParser()
+    try:
+        parser.read(CONFIG_PATH.as_posix(), encoding="utf-8")
+    except (OSError, configparser.Error):
+        pass
+    return parser
+
+
+def _surface_normalize_enabled() -> bool:
+    try:
+        return _config().getboolean("strategy_memory", "surface_normalize", fallback=True)
+    except ValueError:
+        return True
+
+
+def _semantic_dedup_enabled() -> bool:
+    try:
+        return _config().getboolean("strategy_memory", "semantic_dedup", fallback=False)
+    except ValueError:
+        return False
+
+
+def _min_confidence() -> float:
+    try:
+        return _config().getfloat("strategy_memory", "semantic_dedup_min_confidence", fallback=0.85)
+    except ValueError:
+        return 0.85
+
+
+def _build_resolver(store: dict[str, Any], alias_map: dict[str, Any] | None = None) -> TermResolver:
+    ai_resolver = None
+    if alias_map and _semantic_dedup_enabled():
+        ai_resolver = make_alias_map_resolver(alias_map, _min_confidence())
+    return TermResolver(store, surface=_surface_normalize_enabled(), ai_resolver=ai_resolver)
 
 
 def ping() -> dict[str, Any]:
@@ -29,8 +70,13 @@ def ping() -> dict[str, Any]:
     }
 
 
-def remember_lessons(lessons: list[dict[str, Any]]) -> dict[str, Any]:
-    """Merge learned lessons into one category feature store per target category."""
+def remember_lessons(lessons: list[dict[str, Any]], alias_map: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Merge learned lessons into one category feature store per target category.
+
+    *alias_map* is the optional AI-produced semantic merge map (from the
+    term_canonicalizer skill); it is only applied when [strategy_memory]
+    semantic_dedup is enabled. Its shape is {category: {field: {variant: {...}}}}.
+    """
     records = _lesson_records_from_input(lessons)
     grouped: dict[str, list[LessonRecord]] = {}
     for record in records:
@@ -38,7 +84,8 @@ def remember_lessons(lessons: list[dict[str, Any]]) -> dict[str, Any]:
     updated: list[dict[str, Any]] = []
     for category, items in grouped.items():
         store = _load_feature_store(category)
-        store = update_feature_store(store, items)
+        category_aliases = (alias_map or {}).get(category)
+        store = update_feature_store(store, items, term_resolver=_build_resolver(store, category_aliases))
         path = _feature_store_path(category)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(store, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -59,8 +106,45 @@ def remember_lessons(lessons: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-async def remember_lessons_async(lessons: list[dict[str, Any]]) -> dict[str, Any]:
-    return remember_lessons(lessons)
+async def remember_lessons_async(lessons: list[dict[str, Any]], alias_map: dict[str, Any] | None = None) -> dict[str, Any]:
+    return remember_lessons(lessons, alias_map=alias_map)
+
+
+def propose_canonicalization(lessons: list[dict[str, Any]]) -> dict[str, Any]:
+    """Surface-only dry run: return residual new terms + existing canonicals per field.
+
+    This is the input for the term_canonicalizer skill: only the terms that
+    deterministic surface normalization could NOT fold are surfaced, so the AI
+    decides solely on genuine semantic-synonym candidates. Writes nothing.
+    """
+    records = _lesson_records_from_input(lessons)
+    grouped: dict[str, list[LessonRecord]] = {}
+    for record in records:
+        grouped.setdefault(record.target_category, []).append(record)
+    categories: dict[str, Any] = {}
+    for category, items in grouped.items():
+        store = _load_feature_store(category)
+        resolver = TermResolver(store, surface=_surface_normalize_enabled())
+        fields: dict[str, dict[str, list[str]]] = {}
+        for lesson in items:
+            for field_name, field_terms in _terms_from_lesson(lesson).items():
+                for term in field_terms:
+                    _canonical, decision = resolver.resolve(field_name, term)
+                    if decision.get("by") != "new":
+                        continue
+                    entry = fields.setdefault(field_name, {"existing": [], "new_terms": []})
+                    if term not in entry["new_terms"]:
+                        entry["new_terms"].append(term)
+        store_features = store.get("features") if isinstance(store.get("features"), dict) else {}
+        for field_name, entry in fields.items():
+            entry["existing"] = list((store_features.get(field_name) or {}).keys())
+        if fields:
+            categories[category] = fields
+    return {
+        "semantic_dedup": _semantic_dedup_enabled(),
+        "min_confidence": _min_confidence(),
+        "categories": categories,
+    }
 
 
 def retrieve_strategy_hints(
@@ -111,7 +195,8 @@ def hints_from_lesson_data(lessons: list[dict[str, Any]], limit: int = 10) -> di
     hints: list[dict[str, Any]] = []
     stores: list[dict[str, Any]] = []
     for category, items in grouped.items():
-        store = update_feature_store(empty_feature_store(category), items)
+        base = empty_feature_store(category)
+        store = update_feature_store(base, items, term_resolver=_build_resolver(base))
         stores.append(store)
         hints.extend(feature_store_to_hints(store, limit=limit))
     return {

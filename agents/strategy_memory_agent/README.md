@@ -86,11 +86,23 @@ generic-lessons.json
 - `negative_hits`
 - `observations`
 - `status`: `candidate` / `active` / `suppressed`
+- `aliases`：并入该 canonical 的变体词
+- `alias_log`：每次并入的出处（`by` = `surface_norm` / `ai`，含时间），可审计
+
+## term 级归一化（合并去重）
+
+合并时同义/变体词会归并到同一 canonical key，分两层：
+
+- **表层（确定性，代码）**：大小写、全角半角、空白、技术字段去版本尾巴/统一分隔符。开关 `[strategy_memory] surface_normalize`（默认 true）。
+- **语义（AI，可选）**：`term_canonicalizer` skill 在外部产出 `alias_map`，由 `remember_lessons(alias_map=...)` 消费。开关 `[strategy_memory] semantic_dedup`（默认 false）、阈值 `semantic_dedup_min_confidence`（默认 0.85）。
+
+硬规则：既有 canonical 冻结（不重命名/拆分）；AI 只提议、代码按阈值采纳并落库；不确定宁可不并。
 
 ## MCP 工具
 
 - `ping`
-- `remember_lessons`
+- `remember_lessons`（可选 `alias_map`）
+- `propose_canonicalization`（表层试跑，返回残差新词 + 既有 canonical，作为 term_canonicalizer skill 输入）
 - `retrieve_strategy_hints`
 - `hints_from_lesson_data`
 - `get_feature_store`
