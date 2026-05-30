@@ -51,7 +51,7 @@ def build_strategy_from_memory(
     )
 
 
-@mcp.tool(description="在生成策略阶段读取本地策略记忆，生成迭代策略并保存到 strategies/generated，供 collect-agent 通过 strategy_path 使用；不执行采集。指令示例：调用 build_and_save_strategy_from_memory，参数 {\"target\": \"example.edu\", \"target_type\": \"university\", \"region\": \"cn\", \"output_path\": \"strategies/generated/example.edu.iterated.json\"}。")
+@mcp.tool(description="在生成策略阶段读取本地策略记忆，生成迭代策略并保存到 output/strategy_agent/generated，供 collect-agent 通过 strategy_path 使用；不执行采集。指令示例：调用 build_and_save_strategy_from_memory，参数 {\"target\": \"example.edu\", \"target_type\": \"university\", \"region\": \"cn\", \"output_path\": \"output/strategy_agent/generated/example.edu.iterated.json\"}。")
 def build_and_save_strategy_from_memory(
     target: str,
     target_type: str | None = None,
@@ -82,12 +82,12 @@ def validate_strategy_object(strategy: dict[str, Any]) -> dict[str, Any]:
     return mcp_tools.validate_strategy_object(strategy=strategy)
 
 
-@mcp.tool(description="校验 strategy JSON 文件，不执行 collector。指令示例：调用 validate_strategy_file，参数 {\"path\": \"strategies/generated/example.iterated.json\"}。")
+@mcp.tool(description="校验 strategy JSON 文件，不执行 collector。指令示例：调用 validate_strategy_file，参数 {\"path\": \"output/strategy_agent/generated/example.iterated.json\"}。")
 def validate_strategy_file(path: str) -> dict[str, Any]:
     return mcp_tools.validate_strategy_file(path=path)
 
 
-@mcp.tool(description="保存 strategy 对象到 strategies/generated 目录，供 collect-agent 后续按 strategy_path 使用；不执行采集。指令示例：调用 save_strategy_object，参数 {\"strategy\": {\"target\": \"example.com\", \"tasks\": []}, \"output_path\": \"strategies/generated/example.memory_updated.json\"}。")
+@mcp.tool(description="保存 strategy 对象到 output/strategy_agent/generated 目录，供 collect-agent 后续按 strategy_path 使用；不执行采集。指令示例：调用 save_strategy_object，参数 {\"strategy\": {\"target\": \"example.com\", \"tasks\": []}, \"output_path\": \"output/strategy_agent/generated/example.memory_updated.json\"}。")
 def save_strategy_object(strategy: dict[str, Any], output_path: str | None = None) -> dict[str, Any]:
     return mcp_tools.save_strategy_object(strategy=strategy, output_path=output_path)
 

@@ -63,6 +63,7 @@ def validate_strategy(strategy_path: str, progress: Progress = None) -> dict[str
 def run_collect(
     target: str,
     strategy_path: str | None = None,
+    target_type: str | None = None,
     progress: Progress = None,
 ) -> dict[str, Any]:
     mode = resolve_mode()
@@ -74,10 +75,11 @@ def run_collect(
     if resolved_strategy:
         _progress(progress, f"使用 strategy：{_display_path(resolved_strategy)}")
     else:
-        _progress(progress, "未指定 strategy，将使用内置规则生成任务")
+        _progress(progress, f"未指定 strategy，将按 target_type={target_type or 'generic'} 读取种类模板")
     args = _make_args(
         target=target,
         strategy=resolved_strategy,
+        target_type=target_type,
         mode=mode,
         progress=progress,
     )
@@ -95,6 +97,7 @@ def run_collect(
 def run_batch_import(
     input_file: str,
     strategy_path: str | None = None,
+    target_type: str | None = None,
     progress: Progress = None,
 ) -> dict[str, Any]:
     mode = resolve_mode()
@@ -110,6 +113,7 @@ def run_batch_import(
     args = _make_args(
         target=None,
         strategy=str(_project_path(strategy_path)) if strategy_path else None,
+        target_type=target_type,
         mode=mode,
         input_file=input_path.as_posix(),
     )
@@ -163,6 +167,7 @@ def _make_args(**overrides: Any) -> argparse.Namespace:
     defaults = {
         "target": None,
         "strategy": None,
+        "target_type": None,
         "input_file": None,
         "mode": None,
         "progress": None,
@@ -354,6 +359,7 @@ def _readable_path(path: str) -> Path:
     candidate = _project_path(path)
     roots = [
         PROJECT_ROOT / "output" / "collect_agent",
+        PROJECT_ROOT / "output" / "strategy_agent",
         PROJECT_ROOT / "strategies",
         PROJECT_ROOT / "examples",
         PROJECT_ROOT / "profiles",

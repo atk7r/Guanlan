@@ -1,0 +1,34 @@
+{
+  "target": "{{root_domain}}",
+  "target_type": "enterprise",
+  "target_category": "enterprise",
+  "description": "企业类 FOFA/Quake query 补充模板。只用于测绘 query 生成，不包含 DNS、real_ip、alive_probe。",
+  "intents": [
+    {
+      "purpose": "企业主域名测绘",
+      "priority": "high",
+      "size": 100,
+      "filters": {
+        "domain": "{{root_domain}}"
+      }
+    },
+    {
+      "purpose": "企业认证与办公入口测绘补充",
+      "priority": "high",
+      "size": 50,
+      "filters": {
+        "domain": "{{root_domain}}",
+        "title_any": ["登录", "Login", "SSO", "OA", "邮箱", "Mail", "VPN"]
+      }
+    },
+    {
+      "purpose": "企业业务系统测绘补充",
+      "priority": "medium",
+      "size": 50,
+      "filters": {
+        "domain": "{{root_domain}}",
+        "title_any": ["管理", "Admin", "系统", "门户", "ERP", "CRM"]
+      }
+    }
+  ]
+}

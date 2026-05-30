@@ -82,10 +82,16 @@ python main.py --check-env
 python main.py --target example.com
 ```
 
-使用 reviewed strategy：
+指定种类模板（不传 strategy 时按 target_type 读 `strategies/<种类>.json`，默认 generic）：
 
 ```bash
-python main.py --target example.com --strategy strategies/reviewed/example.com.reviewed.json
+python main.py --target example.com --target-type education
+```
+
+使用显式 strategy（已展开的 tasks）：
+
+```bash
+python main.py --target example.com --strategy output/strategy_agent/generated/example.com.iterated.json
 ```
 
 批量采集：
@@ -122,23 +128,26 @@ collect-agent.check_env
 `run_collect` 示例：
 
 ```json
-{"target": "example.com", "strategy_path": "strategies/reviewed/example.com.reviewed.json"}
+{"target": "example.com", "target_type": "education"}
+```
+
+```json
+{"target": "example.com", "strategy_path": "output/strategy_agent/generated/example.com.iterated.json"}
 ```
 
 不传策略时：
 
-- dev 模式优先查 `strategies/reviewed/<target>.reviewed.json`。
-- reviewed strategy 不存在时使用内置规则生成任务。
-- full 模式未传策略时使用内置规则生成任务。
+- dev/full 都按 target_type 读 `strategies/<种类>.json` 种类模板（默认 generic，未知种类回退 generic）。
+- 种类模板缺失时使用内置规则生成任务。
 - collect workflow 与策略学习/记忆隔离；采集不会自动读取 memory，也不会自动写入 lessons。
 
-策略迭代应先通过 memory/strategy agent 更新策略，用 `strategy-agent.save_strategy_object` 保存到 `strategies/generated`，再把策略文件传给 `run_collect`。
+策略迭代应先通过 memory/strategy agent 更新策略，用 `strategy-agent.save_strategy_object` 保存到 `output/strategy_agent/generated`，再把策略文件传给 `run_collect`。
 
-教育类目标可先用 `strategy-agent.build_strategy_from_template` 读取 `strategies/base/education.json` 模板生成 FOFA/Quake query 补充策略，再按需要叠加 memory hints。DNS、real_ip、alive_probe 不写入模板，由 collect workflow 在测绘结果返回后统一执行。
+教育类目标可先用 `strategy-agent.build_strategy_from_template` 读取 `strategies/education.json` 模板生成 FOFA/Quake query 补充策略，再按需要叠加 memory hints。DNS、real_ip、alive_probe 不写入模板，由 collect workflow 在测绘结果返回后统一执行。
 
 ## 策略模板格式（Intent-based）
 
-`strategies/base/` 下的基础模板使用 intent-based 格式，只保存过滤条件关键字，不写采集器专属语法：
+`strategies/` 下每个种类一个模板文件（`generic.json`、`education.json`、`enterprise.json`、`government.json`、`healthcare.json`、`research.json`），使用 intent-based 格式，只保存过滤条件关键字，不写采集器专属语法：
 
 ```json
 {

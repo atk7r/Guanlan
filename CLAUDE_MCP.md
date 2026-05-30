@@ -61,13 +61,13 @@ collect-agent.validate_strategy
 参数：
 
 ```json
-{"strategy_path": "strategies/reviewed/example.com.reviewed.json"}
+{"strategy_path": "output/strategy_agent/generated/example.com.iterated.json"}
 ```
 
 如果用户未提供 strategy，必须中文说明：
 
 ```text
-用户未提供 strategy_path。run_collect 会按项目规则处理：dev 模式优先尝试读取 reviewed strategy，不存在则使用内置规则；full 模式未传 strategy 时使用内置规则。
+用户未提供 strategy_path。run_collect 会按项目规则处理：按 target_type 读取 strategies/<种类>.json 种类模板（默认 generic，未知种类回退 generic），模板缺失时使用内置规则。
 ```
 
 ### 步骤 3：执行采集
@@ -79,13 +79,13 @@ collect-agent.run_collect
 ```
 
 ```json
-{"target": "example.com", "strategy_path": "strategies/reviewed/example.com.reviewed.json"}
+{"target": "example.com", "strategy_path": "output/strategy_agent/generated/example.com.iterated.json"}
 ```
 
-无 strategy：
+无 strategy（按种类模板，可选传 target_type）：
 
 ```json
-{"target": "example.com"}
+{"target": "example.com", "target_type": "education"}
 ```
 
 策略学习和记忆模块与 collect workflow 隔离。`run_collect` 只执行采集，不自动读取 memory、不自动学习、不自动写入 lessons。
@@ -163,7 +163,7 @@ collect-agent.read_collect_json
 只有小文件才使用完整读取：
 
 ```json
-{"path": "strategies/reviewed/example.reviewed.json", "view": "full"}
+{"path": "output/strategy_agent/generated/example.iterated.json", "view": "full"}
 ```
 
 如果 `view=full` 遇到大文件，工具会拒绝直接返回完整正文，并提示改用分页视图；这不代表数据丢失，完整数据仍保存在返回的 `path` 对应 JSON 文件中。

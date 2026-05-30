@@ -15,7 +15,8 @@ from osint_ai.collectors.query_builder import expand_intents
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 BASE_DIR = PROJECT_ROOT / "strategies"
-BASE_STRATEGY_DIR = BASE_DIR / "base"
+# 扁平结构：strategies/ 根目录下每个种类一个模板（generic.json、education.json...）。
+BASE_STRATEGY_DIR = BASE_DIR
 
 
 def load_strategy(path: str | Path) -> dict[str, Any]:
@@ -41,6 +42,26 @@ def load_base_strategy(target_type: str) -> dict[str, Any]:
     if not path.exists():
         path = BASE_STRATEGY_DIR / "generic.json"
     return load_strategy(path)
+
+
+def build_tasks_from_template(target: str, target_type: str | None = None) -> list[dict[str, Any]]:
+    """按 target_type 读取种类模板并渲染为可执行的 FOFA/Quake 任务。
+
+    采集 workflow 在未显式指定 strategy 时使用：根据 target_type 选 strategies/<种类>.json，
+    缺失时回退 generic.json，渲染 {{root_domain}} 后展开 intents。返回空列表表示没有可用模板任务。
+    """
+    normalized = (target or "").strip().lower().rstrip(".")
+    template = load_base_strategy(target_type or "generic")
+    rendered = render_strategy_variables(
+        template,
+        {
+            "target_name": normalized,
+            "root_domain": normalized,
+            "root_domains": [normalized],
+            "target_type": target_type or "",
+        },
+    )
+    return list(rendered.get("tasks") or [])
 
 
 def render_strategy_variables(strategy: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:

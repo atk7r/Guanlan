@@ -1,0 +1,34 @@
+{
+  "target": "{{root_domain}}",
+  "target_type": "research",
+  "target_category": "research",
+  "description": "科研类 FOFA/Quake query 补充模板。只用于测绘 query 生成，不包含 DNS、real_ip、alive_probe。",
+  "intents": [
+    {
+      "purpose": "科研机构主域名测绘",
+      "priority": "high",
+      "size": 100,
+      "filters": {
+        "domain": "{{root_domain}}"
+      }
+    },
+    {
+      "purpose": "科研认证入口测绘补充",
+      "priority": "high",
+      "size": 50,
+      "filters": {
+        "domain": "{{root_domain}}",
+        "title_any": ["统一身份认证", "登录", "Login", "SSO", "CAS"]
+      }
+    },
+    {
+      "purpose": "科研业务系统测绘补充",
+      "priority": "medium",
+      "size": 50,
+      "filters": {
+        "domain": "{{root_domain}}",
+        "title_any": ["实验室", "平台", "管理", "系统", "期刊", "VPN"]
+      }
+    }
+  ]
+}

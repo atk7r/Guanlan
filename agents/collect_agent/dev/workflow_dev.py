@@ -19,6 +19,7 @@ from osint_ai.ai.semantic_cleaner import clean_assets
 from osint_ai.collectors.alive_probe import inspect_tls_certificate, probe_target
 from osint_ai.ai.strategy_bridge import load_ai_strategy, validate_strategy_tasks
 from osint_ai.ai.strategy_generator import generate_tasks
+from agents.strategy_agent.strategy_library import build_tasks_from_template
 from osint_ai.config import Settings
 from osint_ai.dispatcher import dispatch_task
 from osint_ai.error_log import ErrorRecorder
@@ -73,7 +74,7 @@ def run_dev_workflow(args: argparse.Namespace, environment_summary: dict[str, An
         "errors": [record.__dict__ for record in errors.records],
         "summary": {
             "status": "ok",
-            "strategy_path": getattr(args, "strategy", None) or f"strategies/reviewed/{target}.reviewed.json",
+            "strategy_path": getattr(args, "strategy", None) or "种类模板（strategies/<target_type>.json）",
             "task_count": len(tasks),
             "dev_task_count": len(dev_tasks),
             "asset_count": len(current_assets),
@@ -94,9 +95,9 @@ def run_dev_workflow(args: argparse.Namespace, environment_summary: dict[str, An
 def _load_tasks(args: argparse.Namespace, target: str) -> tuple[list[dict[str, Any]], bool]:
     if getattr(args, "strategy", None):
         return load_ai_strategy(args.strategy), True
-    reviewed_path = PROJECT_ROOT / "strategies" / "reviewed" / f"{target}.reviewed.json"
-    if reviewed_path.exists():
-        return load_ai_strategy(reviewed_path), True
+    template_tasks = build_tasks_from_template(target, getattr(args, "target_type", None))
+    if template_tasks:
+        return validate_strategy_tasks(template_tasks), False
     return validate_strategy_tasks(generate_tasks(target, size=min(getattr(args, "size", 10), 10))), False
 
 

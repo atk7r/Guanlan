@@ -15,16 +15,17 @@
 python main.py --check-env
 ```
 
-单目标采集：
+单目标采集（不传 strategy 时按 target_type 读 `strategies/<种类>.json` 模板，默认 generic）：
 
 ```bash
 python main.py --target <target>
+python main.py --target <target> --target-type education
 ```
 
-有 reviewed strategy 时：
+有显式 strategy 时（已展开的 tasks）：
 
 ```bash
-python main.py --target <target> --strategy strategies/reviewed/<target>.reviewed.json
+python main.py --target <target> --strategy output/strategy_agent/generated/<target>.iterated.json
 ```
 
 批量采集：
@@ -64,11 +65,11 @@ report-agent.read_report
 示例：
 
 ```json
-{"target": "example.com"}
+{"target": "example.com", "target_type": "education"}
 ```
 
 ```json
-{"target": "example.com", "strategy_path": "strategies/reviewed/example.com.reviewed.json"}
+{"target": "example.com", "strategy_path": "output/strategy_agent/generated/example.com.iterated.json"}
 ```
 
 ## 必须遵守
@@ -76,7 +77,8 @@ report-agent.read_report
 - 每次调用前用中文说明：步骤编号、调用对象、输入、预期输出。
 - 用户只给目标时，不手动决定 dev/full，必须交给 config.ini。
 - dev/full 模式会先执行 FOFA/Quake query，再对进入本轮结果集的所有资产做 DNS、real_ip、alive_probe 验证。
-- strategy 模板和 reviewed strategy 只用于 FOFA/Quake query 补充，不应包含 DNS、real_ip、alive_probe 任务。
+- `strategies/<种类>.json` 种类模板和显式 strategy 只用于 FOFA/Quake query 补充，不应包含 DNS、real_ip、alive_probe 任务。
+- `strategies/` 下每个种类只有一个模板文件（generic/education/enterprise/government/healthcare/research）；不传 `--strategy`/`strategy_path` 时按 target_type 自动选用，未知种类回退 generic。
 - FOFA/Quake 单源资产只能说“待验证”；只有 `verified_by` 或 `merged_sources` 包含 `alive_probe`，且状态码为 `200/302/401`、标题有意义时，才能说“已确认可达”。
 - `metadata.alive_probe_attempted = true` 表示已尝试验证；如果没有 alive_probe 成功来源，仍不能说成“已确认可达”。
 - 高价值入口只从“已确认可达”里筛选；未确认的 SSO/VPN/管理/系统候选不得手动提升。

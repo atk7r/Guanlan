@@ -54,9 +54,9 @@ def run_batch(args: argparse.Namespace, mode: str, environment_summary: dict[str
             continue
         child_args = argparse.Namespace(**vars(args))
         child_args.target = target
-        if not getattr(child_args, "strategy", None):
-            reviewed = PROJECT_ROOT / "strategies" / "reviewed" / f"{target}.reviewed.json"
-            child_args.strategy = reviewed.as_posix() if reviewed.exists() else None
+        # 无显式 strategy 时，采集 workflow 会按 target_type 读 strategies/<种类>.json。
+        if not getattr(child_args, "target_type", None):
+            child_args.target_type = item.get("target_type") or None
         try:
             result = run_collect_workflow(child_args, mode, environment_summary)
             runs.append({"target": target, "mode": mode, "status": (result.get("summary") or {}).get("status", "ok"), "paths": result.get("paths", {})})

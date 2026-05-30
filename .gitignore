@@ -35,9 +35,8 @@ cache/
 *.cache
 
 # Local target/profile/strategy artifacts
+# strategies/ 现在只放种类模板（已入库）；生成的迭代策略写入 output/（已被 output/ 规则忽略）。
 profiles/
-strategies/generated/
-strategies/reviewed/
 examples/
 edu.txt
 targets*.txt

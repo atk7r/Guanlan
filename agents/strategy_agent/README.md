@@ -69,7 +69,7 @@ target
 
 ## 基础模板格式（Intent-based）
 
-`strategies/base/` 下的基础模板使用 intent-based 格式，只存过滤条件，不写采集器专属语法：
+`strategies/` 下每个种类一个模板文件（`generic.json`、`education.json`、`enterprise.json`、`government.json`、`healthcare.json`、`research.json`），使用 intent-based 格式，只存过滤条件，不写采集器专属语法：
 
 ```json
 {

@@ -16,6 +16,7 @@ from agents.collect_agent.asset_verification import query_tasks_only, verify_ass
 from osint_ai.ai.semantic_cleaner import clean_assets
 from osint_ai.ai.strategy_bridge import load_ai_strategy, validate_strategy_tasks
 from osint_ai.ai.strategy_generator import generate_tasks
+from agents.strategy_agent.strategy_library import build_tasks_from_template
 from osint_ai.config import Settings
 from osint_ai.dispatcher import async_dispatch_tasks
 from osint_ai.error_log import ErrorRecorder
@@ -70,6 +71,9 @@ def run_full_workflow(args: argparse.Namespace, environment_summary: dict[str, A
 def _load_tasks(args: argparse.Namespace, target: str) -> list[dict[str, Any]]:
     if getattr(args, "strategy", None):
         return load_ai_strategy(args.strategy)
+    template_tasks = build_tasks_from_template(target, getattr(args, "target_type", None))
+    if template_tasks:
+        return validate_strategy_tasks(template_tasks)
     return validate_strategy_tasks(generate_tasks(target, size=getattr(args, "size", 100)))
 
 
@@ -100,7 +104,7 @@ def _strategy_summary(tasks: list[dict[str, Any]], query_tasks: list[dict[str, A
         collector = str(task.get("collector") or "unknown")
         collectors[collector] = collectors.get(collector, 0) + 1
     return {
-        "strategy_path": strategy_path or "内置规则策略",
+        "strategy_path": strategy_path or "种类模板（strategies/<target_type>.json）或内置规则",
         "task_count": len(tasks),
         "query_task_count": len(query_tasks),
         "collectors": collectors,

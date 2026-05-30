@@ -16,7 +16,8 @@ from osint_mcp.memory_server.tools import retrieve_strategy_hints
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-GENERATED_STRATEGY_DIR = PROJECT_ROOT / "strategies" / "generated"
+# strategies/ 现在只放种类模板；生成的迭代策略属于运行产物，写入 output/。
+GENERATED_STRATEGY_DIR = PROJECT_ROOT / "output" / "strategy_agent" / "generated"
 
 
 def ping() -> dict[str, Any]:
@@ -85,7 +86,7 @@ def build_and_save_strategy_from_memory(
         size=size,
         limit=limit,
     )
-    saved = save_strategy_object(strategy, output_path=output_path or f"strategies/generated/{_safe_filename(target)}.iterated.json")
+    saved = save_strategy_object(strategy, output_path=output_path or f"output/strategy_agent/generated/{_safe_filename(target)}.iterated.json")
     return saved | {
         "strategy_memory": strategy.get("strategy_memory") or {},
     }
@@ -268,7 +269,7 @@ def _strategy_output_path(output_path: str | None, target: str) -> Path:
         candidate = (GENERATED_STRATEGY_DIR / f"{target}.memory_updated.json").resolve()
     root = GENERATED_STRATEGY_DIR.resolve()
     if not _is_relative_to(candidate, root):
-        raise ValueError("output_path must be under strategies/generated")
+        raise ValueError("output_path must be under output/strategy_agent/generated")
     if candidate.suffix.lower() != ".json":
         raise ValueError("output_path must be a JSON file")
     return candidate

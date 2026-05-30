@@ -167,11 +167,11 @@ strategy-memory-agent.retrieve_strategy_hints
 ```
 
 ```json
-{"target": "example.com", "strategy_path": "strategies/reviewed/example.com.reviewed.json"}
+{"target": "example.com", "strategy_path": "output/strategy_agent/generated/example.com.iterated.json"}
 ```
 
 ```json
-{"target": "example.com"}
+{"target": "example.com", "target_type": "education"}
 ```
 
 ```json
