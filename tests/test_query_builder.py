@@ -25,6 +25,23 @@ class FofaDialectTests(unittest.TestCase):
     def test_body_field_name(self) -> None:
         self.assertEqual(qb.build_query("fofa", {"body": "hi"}), 'body="hi"')
 
+    def test_feature_store_fields(self) -> None:
+        cases = {
+            "product": 'app="nginx"',
+            "app": 'app="nginx"',
+            "icon_hash": 'icon_hash="12345"',
+            "path": 'url="/login"',
+            "url": 'url="/admin"',
+            "header": 'header="x-powered-by"',
+            "org": 'org="example"',
+            "icp": 'icp="ICP"',
+            "host": 'host="sso.a.com"',
+            "banner": 'body="welcome"',
+        }
+        for field, expected in cases.items():
+            with self.subTest(field=field):
+                self.assertEqual(qb.build_query("fofa", {field: expected.split('"')[1]}), expected)
+
     def test_title_any_or_group(self) -> None:
         self.assertEqual(
             qb.build_query("fofa", {"title_any": ["登录", "SSO"]}),
@@ -50,11 +67,40 @@ class QuakeDialectTests(unittest.TestCase):
     def test_port_is_unquoted(self) -> None:
         self.assertEqual(qb.build_query("quake", {"port": 443}), "port:443")
 
-    def test_protocol_maps_to_service(self) -> None:
-        self.assertEqual(qb.build_query("quake", {"protocol": "https"}), 'service:"https"')
+    def test_protocol_field_name(self) -> None:
+        self.assertEqual(qb.build_query("quake", {"protocol": "https"}), 'protocol:"https"')
 
-    def test_body_maps_to_response(self) -> None:
-        self.assertEqual(qb.build_query("quake", {"body": "hi"}), 'response:"hi"')
+    def test_body_field_name(self) -> None:
+        self.assertEqual(qb.build_query("quake", {"body": "hi"}), 'body:"hi"')
+
+    def test_feature_store_fields(self) -> None:
+        cases = {
+            "product": 'product:"nginx"',
+            "app": 'app:"nginx"',
+            "icon_hash": 'favicon.hash:"12345"',
+            "path": 'url:"/login"',
+            "url": 'url:"/admin"',
+            "header": 'header:"x-powered-by"',
+            "org": 'org:"example"',
+            "icp": 'icp:"ICP"',
+            "host": 'host:"sso.a.com"',
+            "banner": 'body:"welcome"',
+        }
+        values = {
+            "product": "nginx",
+            "app": "nginx",
+            "icon_hash": "12345",
+            "path": "/login",
+            "url": "/admin",
+            "header": "x-powered-by",
+            "org": "example",
+            "icp": "ICP",
+            "host": "sso.a.com",
+            "banner": "welcome",
+        }
+        for field, expected in cases.items():
+            with self.subTest(field=field):
+                self.assertEqual(qb.build_query("quake", {field: values[field]}), expected)
 
     def test_title_any_or_group(self) -> None:
         self.assertEqual(

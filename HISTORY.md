@@ -301,3 +301,176 @@ propose_canonicalization(lessons)   ← 表层试跑，输出残差新词 + 既�
 | `tests/test_memory_canonicalization_tools.py` | 新建（propose + 配置门控） |
 
 63 个测试全部通过，`compileall` 通过，`propose → alias_map → 合并` 全链路冒烟通过（同义折叠为单 canonical，hits 累加，`by=ai` 出处记录）。
+
+---
+
+### 会话八：接通 AI 残并操作流程（收口）
+
+**时间**：2026-05-30  
+**提交**：待提交
+
+#### 背景
+
+第 2 步把 AI 残并的代码、skill、配置都建好了，但默认关、且没有把「学习 → 出残差 → AI 判同义 → 写记忆」串成可操作流程。本轮收口。
+
+#### 改动
+
+- `learning_server`：新增 `learn_and_propose_from_collect_json` —— 学习 + 表层试跑一次返回 `lessons` 和 `canonicalization`（残差新词 + 既有 canonical），作为 AI 残并第 1 步入口。
+- `CLAUDE_MCP.md`：新增「可选：AI 语义去重」流程段：`learn_and_propose_from_collect_json → term_canonicalizer skill → remember_lessons(alias_map=...)`，并说明开关、阈值、冻结规则。
+- 新增 `tests/test_learn_and_propose.py`（含临时 collect JSON 夹具，验证残差词浮现与空输入）。
+
+#### 操作流程（最终形态）
+
+```text
+learn_and_propose_from_collect_json   ← lessons + 残差词
+  → term_canonicalizer skill (AI)     ← 仅判同义，输出 alias_map
+  → remember_lessons(lessons, alias_map=...)   ← semantic_dedup=true 时按阈值采纳
+```
+
+65 个测试全部通过，`compileall` 通过。AI 残并默认仍关（`semantic_dedup=false`），需要时按文档开启。
+
+---
+
+### 会话九：补核心正确性模块测试（report_writer + semantic_cleaner）
+
+**时间**：2026-05-30  
+**提交**：待提交
+
+#### 背景
+
+决定对外结论质量的两个模块此前零测试覆盖。本轮补齐，锁定分层 / 高价值门控与评分规则，作为后续改动的回归地基。
+
+#### 新增：`tests/test_report_writer.py`（9 项）
+
+- `_asset_layer`：alive_probe + 200/302/401 + 有意义标题 → confirmed；单源无探活 → pending；san_mismatch / 非 WAF 404 → low；WAF 403 → pending（非 low）；探活 200 但垃圾标题 → 非 confirmed。
+- `_meaningful_title`（拒 403/404/forbidden/空）、`_is_high_value`（关键词命中）。
+- `_layer_assets`：三层归属 + 高价值门控——单源命中 SSO 关键词的资产留在 pending，不得进入 confirmed（高价值章节只取 confirmed 层）。
+
+#### 新增：`tests/test_semantic_cleaner.py`（10 项）
+
+- 直接测 `asset_quality_score`（base = `asset.confidence`，默认 0.5；用 `domain` 资产、不带 status/title 以隔离多源增量）：单源 `-0.15`→0.35、FOFA+Quake `+0.15`→0.65、alive_probe 多源 →0.85（同时吃 `{fofa,quake}` 的 +0.15 与「第三方源 + alive_probe」的 +0.20），并断言三者大小关系。
+- `clean_assets` 打标签：WAF 403 不标 `噪音资产`，标 `WAF`/`待验证`/`<厂商>WAF`；body 指纹（云防护）也能识别；非 WAF 的 404/403 标 `噪音资产`。
+- TLS：`san_mismatch` 把分值封顶 ≤ 0.50；`expired` 低于无异常。
+
+#### 说明（含返工）
+
+`semantic_cleaner.py` 实际约 257 行（此前 Read 一度显示故障误判为 1019 行）。首版两个测试都跑挂：误用了不存在的 API（`tier_for_asset`/`build_report_payload`，实际为 `_asset_layer`/`_layer_assets`），且对 base 判断反复出错——`asset_quality_score` 的 base 是 `asset.confidence`（默认 0.5），不是按来源。读真实源码后改写，分数为对照代码实测值（0.35/0.65/0.85）。
+
+84 个测试全部通过（+19，本轮两文件），`compileall` 通过。
+
+---
+
+### 会话十：端到端 dry-run 回归地基
+
+**时间**：2026-05-30  
+**提交**：待提交
+
+#### 背景
+
+需要在不联网的情况下覆盖 collect(dev) 到语义清洗、可信度分层、学习与记忆合并的核心链路，确保后续策略/记忆改动不会破坏“只有本轮 alive_probe 可确认可达”的约束。
+
+#### 改动
+
+- 新增 `tests/test_collect_dev_dry_run.py`，通过 mock `dispatch_task`、`_confirm_assets_concurrently`、`verify_assets_sync` 构造固定 FOFA 与 alive_probe 资产。
+- 测试真实执行 `run_dev_workflow`、`semantic_cleaner.clean_assets`、`report_writer._layer_assets`、`learn_from_collect_result`、`update_feature_store`。
+- 断言 dev payload 结构、资产分层、单源 FOFA 不进 confirmed、alive_probe 资产进入 confirmed、学习结果进入 memory 后 hits 可累加。
+- 测试中 patch `PROJECT_ROOT` 到临时目录，避免污染真实 output。
+
+#### 文件清单
+
+| 文件 | 操作 |
+|------|------|
+| `tests/test_collect_dev_dry_run.py` | 新增 |
+
+#### 测试结果
+
+87 个 unittest 通过，`compileall` 通过。
+
+---
+
+### 会话十一：query_builder 对齐特征库字段
+
+**时间**：2026-05-30  
+**提交**：待提交
+
+#### 背景
+
+特征库可输出 product/app/icon_hash/path/url/header/org/icp/host 等字段，但 query_builder 无法表达，导致 memory hints 不能稳定落成 FOFA/Quake 查询。
+
+#### 改动
+
+- `query_builder.py` 补齐 feature_store._clause 中使用的字段映射。
+- FOFA：`product/app -> app`，`icon_hash -> icon_hash`，`path/url -> url`，`header/org/icp/host` 直映，`banner -> body`。
+- Quake：`product -> product`，`app -> app`，`icon_hash -> favicon.hash`，`path/url -> url`，`header/org/icp/host` 直映，`banner/body -> body`。
+- 将 Quake `protocol`、`body` 与 feature_store 映射保持一致。
+- 补充 FOFA/Quake 字段映射单测。
+
+#### 文件清单
+
+| 文件 | 操作 |
+|------|------|
+| `osint_ai/collectors/query_builder.py` | 修改 |
+| `tests/test_query_builder.py` | 修改 |
+
+#### 测试结果
+
+87 个 unittest 通过，`compileall` 通过。
+
+---
+
+### 会话十二：补 learner / scorer / alive_probe 核心测试
+
+**时间**：2026-05-30  
+**提交**：待提交
+
+#### 背景
+
+学习评分与存活探测属于核心判断边界，需要用 unittest 锁住“单源不确认”“本轮 alive_probe 才确认”、评分阈值、TLS 错误分类与 verify=False 回退行为。
+
+#### 改动
+
+- 新增 `tests/test_learner.py`：覆盖单源 FOFA 不计 confirmed、alive_probe merged source 才计 confirmed 并产出 learned_query_terms、merged source query 提取。
+- 新增 `tests/test_scorer.py`：覆盖评分公式、负向惩罚、effect 阈值、confidence 样本量与偏离度。
+- 新增 `tests/test_alive_probe.py`：mock `_open_url`，验证 TLS 失败后以 `verify_tls=False` 回退；覆盖 expired/self_signed/san_mismatch/protocol_error 分类与失败原因保留。
+
+#### 文件清单
+
+| 文件 | 操作 |
+|------|------|
+| `tests/test_learner.py` | 新增 |
+| `tests/test_scorer.py` | 新增 |
+| `tests/test_alive_probe.py` | 新增 |
+
+#### 测试结果
+
+98 个 unittest 通过，`compileall` 通过。
+
+---
+
+### 会话十三：feature_store 历史 canonical 回填工具
+
+**时间**：2026-05-30  
+**提交**：待提交
+
+#### 背景
+
+新 term 会在写入时做表层 canonical 去重，但历史 `output/strategy_memory_agent/strategy_features/<种类>-lessons.json` 中已有变体不会自动折叠，需要一个可 dry-run、幂等的维护工具。
+
+#### 改动
+
+- 新增 `scripts/backfill_feature_store_canonical.py`。
+- 默认 dry-run，仅输出每个文件的折叠摘要；显式传 `--write` 才写回。
+- 默认处理 generic/education/enterprise/government/healthcare/research，也支持 `--category` 与 `--feature-dir`。
+- 使用 `TermResolver` 的确定性 surface_normalize 规则折叠历史 key，合并 hits/observations/来源/样例，并记录 aliases/alias_log。
+- 新增幂等与 dry-run/write 行为测试。
+
+#### 文件清单
+
+| 文件 | 操作 |
+|------|------|
+| `scripts/backfill_feature_store_canonical.py` | 新增 |
+| `tests/test_backfill_feature_store_canonical.py` | 新增 |
+
+#### 测试结果
+
+100 个 unittest 通过，`compileall` 通过。
