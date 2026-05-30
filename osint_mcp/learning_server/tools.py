@@ -8,7 +8,7 @@ from typing import Any
 
 from agents.strategy_learning_agent.learner import learn_from_collect_result
 from agents.strategy_learning_agent.profile_builder import build_learning_config, profile_to_dict
-from osint_mcp.memory_server.tools import remember_lessons
+from osint_mcp.memory_server.tools import propose_canonicalization, remember_lessons
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -71,6 +71,30 @@ def learn_and_remember_from_collect_json(
     return learned | {
         "memory": stored,
     }
+
+
+def learn_and_propose_from_collect_json(
+    target: str,
+    target_type: str,
+    collect_result_path: str,
+    region: str | None = None,
+    learning_config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Learn lessons, then surface the residual terms that need AI semantic dedup.
+
+    Step 1 of the AI residual flow: returns lessons plus a canonicalization
+    request (residual new terms + existing canonicals per field). The agent then
+    runs the term_canonicalizer skill on the request and calls
+    remember_lessons(lessons, alias_map=...). Writes nothing here.
+    """
+    learned = learn_from_collect_json(
+        target=target,
+        target_type=target_type,
+        collect_result_path=collect_result_path,
+        region=region,
+        learning_config=learning_config,
+    )
+    return learned | {"canonicalization": propose_canonicalization(learned["lessons"])}
 
 
 def learn_from_collect_data(

@@ -89,10 +89,30 @@ def _fofa_field(key: str, value: Any) -> str:
         return f'cert="{value}"'
     if key == "body":
         return f'body="{value}"'
+    if key == "banner":
+        return f'body="{value}"'
     if key == "ip":
         return f'ip="{value}"'
     if key == "server":
         return f'server="{value}"'
+    if key == "product":
+        return f'app="{value}"'
+    if key == "app":
+        return f'app="{value}"'
+    if key == "icon_hash":
+        return f'icon_hash="{value}"'
+    if key == "path":
+        return f'url="{value}"'
+    if key == "url":
+        return f'url="{value}"'
+    if key == "header":
+        return f'header="{value}"'
+    if key == "org":
+        return f'org="{value}"'
+    if key == "icp":
+        return f'icp="{value}"'
+    if key == "host":
+        return f'host="{value}"'
     raise ValueError(f"unsupported filter key for fofa: {key!r}")
 
 
@@ -119,15 +139,35 @@ def _quake_field(key: str, value: Any) -> str:
     if key == "port":
         return f'port:{value}'
     if key == "protocol":
-        return f'service:"{value}"'
+        return f'protocol:"{value}"'
     if key == "country":
         return f'country:"{value}"'
     if key == "cert":
         return f'cert:"{value}"'
     if key == "body":
-        return f'response:"{value}"'
+        return f'body:"{value}"'
+    if key == "banner":
+        return f'body:"{value}"'
     if key == "ip":
         return f'ip:"{value}"'
     if key == "server":
         return f'server:"{value}"'
+    if key == "product":
+        return f'product:"{value}"'
+    if key == "app":
+        return f'app:"{value}"'
+    if key == "icon_hash":
+        return f'favicon.hash:"{value}"'
+    if key == "path":
+        return f'url:"{value}"'
+    if key == "url":
+        return f'url:"{value}"'
+    if key == "header":
+        return f'header:"{value}"'
+    if key == "org":
+        return f'org:"{value}"'
+    if key == "icp":
+        return f'icp:"{value}"'
+    if key == "host":
+        return f'host:"{value}"'
     raise ValueError(f"unsupported filter key for quake: {key!r}")

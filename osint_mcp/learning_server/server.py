@@ -56,6 +56,23 @@ def learn_and_remember_from_collect_json(
     )
 
 
+@mcp.tool(description="读取 collect JSON 生成 lessons，并返回需要 AI 语义去重的残差词（表层归一化无法折叠的新词 + 既有 canonical），不写记忆。AI 残并流程第 1 步，配合 term_canonicalizer skill 与 remember_lessons(alias_map=...)。指令示例：调用 learn_and_propose_from_collect_json，参数 {\"target\": \"example.edu.cn\", \"target_type\": \"education\", \"collect_result_path\": \"output/collect_agent/dev_results/example.json\"}。")
+def learn_and_propose_from_collect_json(
+    target: str,
+    target_type: str,
+    collect_result_path: str,
+    region: str | None = None,
+    learning_config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    return mcp_tools.learn_and_propose_from_collect_json(
+        target=target,
+        target_type=target_type,
+        collect_result_path=collect_result_path,
+        region=region,
+        learning_config=learning_config,
+    )
+
+
 @mcp.tool(description="从传入的 collect JSON 对象学习 FOFA/Quake 策略效果和关键词，输出 lessons，但不写入记忆库。指令示例：调用 learn_from_collect_data，参数 {\"target\": \"example.edu.cn\", \"target_type\": \"education\", \"collect_result\": {\"assets\": []}, \"learning_config\": {\"keyword_candidates\": [\"统一身份认证\"]}}。")
 def learn_from_collect_data(
     target: str,

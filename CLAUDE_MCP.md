@@ -114,6 +114,24 @@ strategy-learning-agent.learn_and_remember_from_collect_json
 - memory agent 每轮可以新增目标类型关键词和字段化特征，也会更新权重、置信度、命中次数和状态；不能保存资产清单。
 - 这些关键词只能用于策略补充，不能直接证明资产可达或高价值。
 
+#### 可选：AI 语义去重（term 级残并）
+
+策略特征库合并时，代码会先做确定性表层归一化（大小写、全角半角、版本尾巴、分隔符）。
+对于代码无法判断的语义同义词（如 `统一认证` vs `统一身份认证`），按以下流程交给 AI：
+
+```text
+strategy-learning-agent.learn_and_propose_from_collect_json
+  -> term_canonicalizer skill（读取返回的 canonicalization.categories，输出 alias_map）
+  -> strategy-memory-agent.remember_lessons（参数带 alias_map）
+```
+
+- 第 1 步返回 `lessons` 和 `canonicalization`（每个分类/字段下的残差新词 + 既有 canonical）。
+- 第 2 步用 `term_canonicalizer` skill 只对残差词判断同义，输出 `{category:{field:{variant:{canonical,confidence}}}}`。
+- 第 3 步把 `alias_map` 传给 `remember_lessons`；只有 `apps/config/config.ini` 的
+  `[strategy_memory] semantic_dedup = true` 时才生效，且只采纳 `confidence >= semantic_dedup_min_confidence`（默认 0.85）的映射。
+- 既有 canonical 冻结，AI 只能把新词挂到既有 key 或引入新 key；不确定必须给 `null`（保持独立）。
+- 不需要 AI 去重时，继续用 `learn_and_remember_from_collect_json` 一步完成（只做表层归一化）。
+
 ### 步骤 4：读取采集结果
 
 列出 dev：
