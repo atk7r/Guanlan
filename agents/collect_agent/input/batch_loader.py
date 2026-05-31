@@ -59,7 +59,7 @@ def run_batch(args: argparse.Namespace, mode: str, environment_summary: dict[str
             child_args.target_type = item.get("target_type") or None
         try:
             result = run_collect_workflow(child_args, mode, environment_summary)
-            runs.append({"target": target, "mode": mode, "status": (result.get("summary") or {}).get("status", "ok"), "paths": result.get("paths", {})})
+            runs.append({"target": target, "target_type": child_args.target_type, "mode": mode, "status": (result.get("summary") or {}).get("status", "ok"), "paths": result.get("paths", {})})
             success += 1
         except Exception as exc:  # noqa: BLE001
             failed += 1

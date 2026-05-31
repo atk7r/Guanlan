@@ -64,6 +64,15 @@ def resolve_mode(config_path: str | Path = DEFAULT_CONFIG_PATH) -> str:
     return "dev" if load_collect_agent_config(config_path).dev else "full"
 
 
+def is_auto_learn_enabled(config_path: str | Path = DEFAULT_CONFIG_PATH) -> bool:
+    """读取 config.ini 中的 [learning] auto_learn，缺省 False。
+
+    控制采集结束后是否在 CLI 编排层自动触发 learning/memory。仅作用于 CLI
+    （main.py）；run_collect_workflow 与 MCP run_collect 始终保持纯采集，不受此开关影响。
+    """
+    return _read_parser(config_path).getboolean("learning", "auto_learn", fallback=False)
+
+
 def load_mode_config(mode: str, config_path: str | Path = DEFAULT_CONFIG_PATH) -> CollectModeConfig:
     """Load the finalized per-mode runtime config."""
     normalized = mode.strip().lower()

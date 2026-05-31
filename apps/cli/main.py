@@ -9,10 +9,11 @@ from __future__ import annotations
 import argparse
 import sys
 
-from agents.collect_agent.config_loader import resolve_mode
+from agents.collect_agent.config_loader import is_auto_learn_enabled, resolve_mode
 from agents.collect_agent.input.batch_loader import run_batch
 from agents.collect_agent.workflow import run_collect_workflow
 from agents.report_agent.report_writer import generate_report_from_collect_result
+from agents.strategy_learning_agent.workflow import run_learning_workflow
 from osint_ai.config import setup_logging
 from runtime.config import ENVIRONMENT_CACHE_PATH, OUTPUT_DIR
 from runtime.env_guard import ensure_environment_ready, print_environment_summary, save_environment_summary_copy
@@ -79,9 +80,17 @@ def main() -> int:
     mode = resolve_mode()
     args.mode = mode
     print(f"collect_agent 当前模式：{mode}（来自 apps/config/config.ini 的 collect_agent.dev）")
+    auto_learn = is_auto_learn_enabled()
+    if auto_learn:
+        print("learning auto_learn 已开启：采集结束后将自动触发学习/记忆（来自 config.ini 的 learning.auto_learn）")
+
     if args.input_file:
         result = run_batch(args, mode, environment_summary)
         _print_batch_result(result)
+        if auto_learn:
+            for run in result.get("runs", []):
+                if run.get("status") == "ok":
+                    _auto_learn(run.get("target"), run.get("target_type"), run.get("paths") or {})
         return 0
 
     collect_result = run_collect_workflow(args, mode, environment_summary)
@@ -94,7 +103,32 @@ def main() -> int:
         print(f"latest.md 路径：{report_paths.get('latest_md')}")
     else:
         print(f"dev_result 路径：{paths.get('dev_result')}")
+    if auto_learn:
+        _auto_learn(args.target, args.target_type, paths)
     return 0
+
+
+def _auto_learn(target: object, target_type: object, paths: dict[str, object]) -> None:
+    """采集结束后触发 learning/memory；学习失败不影响采集（仅告警）。
+
+    仅在 CLI 编排层调用，不进入 run_collect_workflow。collect JSON 路径优先取
+    full 的 collect_result，其次取 dev 的 dev_result。
+    """
+    if not target:
+        return
+    collect_path = paths.get("collect_result") or paths.get("dev_result")
+    if not collect_path:
+        print(f"自动学习跳过：{target} 无 collect 结果路径", file=sys.stderr)
+        return
+    try:
+        result = run_learning_workflow(
+            target=str(target),
+            target_type=str(target_type) if target_type else "generic",
+            collect_result_path=str(collect_path),
+        )
+        print(f"自动学习完成：{target} lessons={result['lesson_count']} summary={result['summary_path']}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"自动学习失败（不影响采集）：{target} {exc.__class__.__name__}: {exc}", file=sys.stderr)
 
 
 def _print_batch_result(result: dict[str, object]) -> None:
