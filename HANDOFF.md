@@ -1,73 +1,114 @@
-# HANDOFF - 当前交接快照
+# 当前交接快照
 
-> 单一事实源。接手时先读这一份，不要重扫全项目。完成工作后只更新“状态 / 未提交改动 / 刚完成 / 待办”，保持一屏。
+> 单一事实源。接手时先读这一份，不要重新扫描全项目。完成工作后只更新“状态 / 最近完成 / 动态默认源策略 / 待办 / 核心约束”，保持一屏内能读完。
 
 ## 状态
 
 - 日期：2026-06-01
-- 分支：`feat/strategy-flatten-and-term-dedup`（已推送 origin，PR #1 -> main 已开）
-- 关键提交：`2f1b0e7` CLI auto_learn 开关 + 文档整合；更早 `8598578/6374e68/b1fe132/d1eefce` 扁平化/term 去重/query_builder/核心测试
-- 当前基线：本轮新增 `query_generation` skill 等后 `120 passed`，`compileall` 通过
-- 文档状态：`CLAUDE.md`、`README.md`、`agents/strategy_agent/README.md` 均 UTF-8 中文且已同步专家组两条流
+- 当前分支：`main`
+- 远端状态：`origin/main` 已更新到当前最新提交
+- 最新提交：`7fbe5c7`（零零信安策略集成）
+- 功能分支：`feat/strategy-flatten-and-term-dedup` 与 `main` 指向同一提交
+- 当前基线：`125` 个单元测试通过，`compileall` 通过
+- 文档状态：`CLAUDE.md`、`README.md`、`agents/strategy_agent/README.md`、本文件已同步零零信安 / 三源策略说明
 
-## 架构方向（重要，已与用户确认）
+## 架构方向
 
-- 项目目标 = **由 AI agent 自主运营的信息收集系统（架构 B）**：运行时的 LLM 就是 agent 本身（Claude Code / Agent SDK），按 skills 当 playbook 自主驱动现有 MCP 工具，**不是**代码内置 llm_client 调 API，**也不是**让 Claude 在对话里逐步辅助。
-- 铁律「代码不直接调用 LLM」在架构 B 下成立：代码保持确定性，LLM 在代码之外，key 留代码、agent 看不到。
-- 详见用户记忆 `project-vision-ai-driven`。
+- 项目目标是“由智能体自主运营的信息收集系统”。
+- 运行时的大语言模型就是智能体本身，例如 Claude Code / Agent SDK；代码内部不直接调用大语言模型接口。
+- 代码保持确定性，只负责校验、规范化、兜底、采集、验证、学习和报告。
+- 智能体和技能产物只作为 JSON 参数传入代码；采集凭证留在运行环境中，智能体不读取、不输出、不保存密钥。
 
-## 未提交改动（本轮，待提交）
+## 最近完成
 
-- 策略生成专家组重构（纯文档/skill，不改代码）：
-  - 新增 skill `agents/strategy_agent/skills/query_generation/`（SKILL.md + prompt.md）：query 全部由 AI 按 FOFA/Quake/0.zone 语法生成，唯一 query 生产者。
-  - `query_intelligence` 收紧为**只出 query_intents（策略）**，不再出 query_tasks/最终 query；`platform_mapping` 降为非约束提示；新增 `base_strategy` 入参 + `optimize` 模式（流2）。
-  - 两条流写进 `agents/strategy_agent/README.md` 与 `CLAUDE.md §3.1`：流1 无策略从头生成、流2 有记忆策略优化；含 `validate` 兜底。
-- `query_builder` 定位变更（文档已述）：从主力降为“确定性兜底 + 静态模板展开器”；规划中的“语法 linter 白名单”尚未实现。
-- 架构 B（headless 路线）落进 `CLAUDE.md`：新增 §2.0 自主运营主循环 + headless `claude -p` 启动命令；§2.1 第 2 步改为“无 strategy_path 默认先跑专家组，失败才退模板”。运营 playbook 即 CLAUDE.md，无独立文档。
+- `main` 已快进覆盖原功能分支内容，并推送到 GitHub。
+- 新增 0.zone / 零零信安采集器：`osint_ai/collectors/zerozone.py`。
+- 分发器、工作池、结构校验、MCP 环境检查、环境摘要均已接入 `zerozone`。
+- 策略模板和确定性兜底策略都已支持动态默认源策略。
+- `strategy_generator.generate_tasks()` 不再硬编码 FOFA/Quake，改为调用 `query_builder.expand_intent()`。
+- `HINT_COLLECTORS` 已加入 `zerozone`，策略侧不再遗漏零零信安。
+- 新增 `query_generation` 技能，用于让智能体按 FOFA / Quake / 0.zone 平台语法生成最终查询语句。
+- 开发模式查询基准已允许 `fofa`、`quake`、`zerozone`。
+- 新增测试：
+  - `tests/test_zerozone_collector.py`
+  - `tests/test_strategy_generator.py`
+  - `tests/test_query_builder.py` 中补充 zerozone 方言和动态默认源测试
+  - `tests/test_strategy_library.py` 中补充配置 key 后包含 zerozone 的模板展开测试
 
-- zerozone（0.zone 零零信安）采集适配补全（确定性代码，不碰 LLM）：
-  - `worker_pool.py`：import `is_zerozone_configured`；`_skip_reason` 补 zerozone 未配 key / httpx 缺失跳过；`_error_message`/`_error_suggestion` 补 zerozone 文案。
-  - `config.py`：`rate_limits` / `concurrency_limits` 补 `zerozone`（1.0 / 2），修掉之前 zerozone 落入「无界并发」的隐患。
-  - `env_guard.py`：环境摘要打印补 `zerozone_configured`。
-  - 默认展开源改为**按环境动态**：新增 `query_builder.default_intent_collectors()`，配置了 `ZEROZONE_KEY_ID` 时默认 `[fofa, quake, zerozone]`，未配则 `[fofa, quake]`。`expand_intent(collectors=None)` 走该动态默认；显式传 `collectors` 仍是纯函数不读环境。`worker_pool._skip_reason` 作为二次保险，在未配 key 时优雅跳过混入的 zerozone 任务。`test_query_builder.py` / `test_strategy_library.py` 受默认源影响的用例已用 `@patch.dict` 固定 `ZEROZONE_KEY_ID`（空串=双源 / 有值=三源），并各补一条「配 key→含 zerozone」动态用例。
-  - 已接入但本轮无需改：dispatcher 同/异步分支、`_build_zerozone` 方言、`schemas` 的 collector enum / source_confidence(0.66) / query 校验、MCP `tools.py` check_env、`asset_verification.query_tasks_only`。
-  - 已补齐策略侧遗漏：`strategy_generator.generate_tasks()` 走 `query_builder.expand_intent()` 动态默认源；`strategy_agent/schemas.HINT_COLLECTORS` 已包含 `zerozone`。
+## 动态默认源策略
 
-## 刚完成
+动态默认源策略是“策略生成阶段的默认采集源选择规则”，不是业务策略，也不是安全策略。
 
-- 策略生成链路重构为「target_intelligence -> retrieve_hints -> query_intelligence(策略/intents) -> query_generation(AI 生成 query) -> strategy_reviewer(审核) -> validate(兜底) -> save -> run_collect」。
-- 明确两阶段不重叠：query_intelligence 出“查什么”，query_generation 出“query 字符串”。
-- `query_generation` 已被 `list_available_skills` 自动发现。
+规则如下：
 
-## 待办 / 可选
+```text
+当前运行进程能读到 ZEROZONE_KEY_ID -> 默认三源：fofa + quake + zerozone
+当前运行进程读不到 ZEROZONE_KEY_ID -> 默认双源：fofa + quake
+```
 
-- [ ] 提交本轮未提交改动（query_generation + query_intelligence 收紧 + 两条流 + CLAUDE.md §2.0 运营主循环）到 PR #1
-- [ ] 架构 B 实跑验证：用 §2.0 的 headless `claude -p` 命令对一个真实 target 跑通（需配 `ANTHROPIC` 凭证 + FOFA/Quake 等 collector key）
-- [ ] 可选：升级到 Claude Agent SDK 做产品形态启动器
-- [ ] 可选：用 query_builder 字段表做一道 AI query 语法 linter（确定性、不碰 LLM）
-- [ ] education 分类可灰度开启 `semantic_dedup=true` 实跑
+为什么这样设计：
 
-## 常用命令
+- FOFA 和 Quake 是基础默认源，始终保留。
+- 零零信安需要 `ZEROZONE_KEY_ID`；没有密钥时生成 zerozone 任务只会被跳过，产生无效任务和噪音。
+- 有密钥时自动加入 zerozone，提高资产覆盖面。
+- 没密钥时自动回落到双源，保持采集稳定。
+
+影响范围：
+
+- `query_builder.default_intent_collectors()`
+- `query_builder.expand_intent(..., collectors=None)`
+- `query_builder.expand_intents(..., collectors=None)`
+- 意图模板渲染后的默认任务展开
+- `strategy_generator.generate_tasks()` 的确定性兜底任务生成
+
+不影响范围：
+
+- 显式传入 `collectors` 的调用；显式参数优先，不读环境。
+- 手写策略文件中已经存在的 `zerozone` 任务。
+- 零零信安采集器本身是否可用。
+- 后置 DNS / real_ip / alive_probe 验证流程。
+- `check_env` 的含义；它只检查当前项目运行进程能否读到环境变量。
+
+关键理解：
+
+- `ZEROZONE_KEY_ID` 必须配置在启动项目、MCP 或 `cc` 的当前运行环境中。
+- 写在 `.env` 文件里不会自动生效，因为当前项目不加载 `.env`。
+- `check_env` 检查的是“项目进程的运行环境”，不是项目文件里是否保存了 key。
+
+## 常用验证命令
 
 ```powershell
 .venv\Scripts\python.exe -m unittest discover -s tests -p "test_*.py"
 .venv\Scripts\python.exe -m compileall agents apps osint_ai osint_mcp runtime scripts tests main.py -q
-.venv\Scripts\python.exe scripts\show_collect.py <collect.json>
-.venv\Scripts\python.exe scripts\run_learning.py --target <t> --target-type <ty> --collect <collect.json> --no-write
 ```
+
+快速验证动态默认源：
+
+```powershell
+python -c "from agents.strategy_agent.strategy_generator import generate_tasks; print([t['collector'] for t in generate_tasks('example.com')])"
+```
+
+期望结果：
+
+- 未配置 `ZEROZONE_KEY_ID`：`['fofa', 'quake']`
+- 已配置 `ZEROZONE_KEY_ID`：`['fofa', 'quake', 'zerozone']`
 
 ## 核心约束
 
-- 代码不直接调用 LLM（架构 B：LLM = agent，在代码之外）；AI 产物只作为 JSON 参数传入，代码只校验/规范化/消费
-- 策略只含 FOFA/Quake/zerozone query，禁止 dns/real_ip/alive_probe 任务；query 由 `query_generation` skill 生成，代码做校验与兜底
-- “已确认可达”只由本轮 alive_probe(`200/302/401` + 有意义标题) 判定；单源只能待验证
-- 输出路径锚定 `PROJECT_ROOT` / `OUTPUT_DIR`；`strategies/` 扁平，每类一个 JSON
-- `feature_store.py` 保持纯函数；外部依赖通过参数/回调注入
-- 不读 `.env`，不输出 secret，不存 body 全文；测试用 unittest，不加依赖
+- 代码不直接调用大语言模型。
+- 策略只允许包含 FOFA / Quake / zerozone 查询任务。
+- 策略中禁止包含 `dns`、`real_ip`、`alive_probe` 任务；这些由 collect-agent 在采集后统一执行。
+- “已确认可达”只能由本轮 `alive_probe` 判定，通常要求状态码 `200/302/401` 且标题有意义。
+- FOFA / Quake / zerozone 单源结果只能作为候选资产或待验证资产。
+- 输出路径锚定项目根目录，不依赖当前 shell 工作目录。
+- 不读取 `.env`。
+- 不输出密钥。
+- 不保存响应正文全文。
+- 测试使用 `unittest`，不额外增加测试框架依赖。
 
-## 2026-06-01 ZeroZone strategy alignment update
+## 待办
 
-- `strategy_generator.generate_tasks()` now uses `query_builder.expand_intent()` instead of hard-coded FOFA/Quake tasks.
-- Deterministic fallback strategies now follow the same default source policy as intent templates: no `ZEROZONE_KEY_ID` -> `fofa + quake`; configured `ZEROZONE_KEY_ID` -> `fofa + quake + zerozone`.
-- `agents.strategy_agent.schemas.HINT_COLLECTORS` now includes `zerozone`, so the previous strategy-side zerozone hint gap is closed.
-- Tests added in `tests/test_strategy_generator.py`.
+- 用一个真实目标实跑三源策略，确认 zerozone 返回结果能正常进入后置 DNS / real_ip / alive_probe。
+- 如需长期使用 zerozone，确保启动 `cc`、MCP 或 Python 进程前，当前运行环境已经配置 `ZEROZONE_KEY_ID`。
+- 可选：用 `query_builder` 字段表实现一层确定性的智能体查询语法检查器。
+- 可选：灰度开启 education 分类的 `semantic_dedup=true` 并实跑评估。
