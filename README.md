@@ -7,7 +7,7 @@
 ```text
 collect_server(MCP)
   -> workflow(dev/full)
-  -> collectors(fofa/quake/zerozone + 后置 dns/real_ip/alive_probe)
+  -> collectors(fofa/quake/zerozone/hunter + 后置 dns/real_ip/alive_probe)
   -> semantic_cleaner
   -> report_writer
 ```
@@ -35,7 +35,7 @@ target_intelligence(画像) -> retrieve_hints(记忆)
 ## 关键原则
 
 - 代码不直接调用 LLM；AI/skill 结果作为 JSON 参数传入。
-- 策略模板与确定性兜底策略共用默认源策略：未配置 `ZEROZONE_KEY_ID` 时展开 FOFA/Quake query，配置后展开 FOFA/Quake/zerozone query；模板不包含 DNS、real_ip、alive_probe 任务。
+- 策略模板与确定性兜底策略共用默认源策略：基础源为 FOFA/Quake；配置 `ZEROZONE_KEY_ID` 后追加 zerozone；配置奇安信鹰图 / Hunter key 后追加 hunter；模板不包含 DNS、real_ip、alive_probe 任务。
 - 资产“已确认可达”只能来自本轮 `alive_probe`。
 - 输出路径锚定项目根，不依赖当前工作目录。
 - 不读 `.env`，不输出完整 secret，不保存 body 全文。
@@ -96,6 +96,33 @@ auto_learn = false
   "collector": "zerozone",
   "query": "example.com",
   "query_type": "site",
+  "size": 100,
+  "priority": "high"
+}
+```
+
+奇安信鹰图 / Hunter API：
+
+- 凭证环境变量：优先使用 `HUNTER_API_KEY`，兼容 `QAX_HUNTER_API_KEY` / `HUNTER_KEY` / `HUNTER_TOKEN`
+- 查询接口：`GET https://api.hunter.how/search`
+- Hunter 查询会由 collector 做 Base64 URL 编码，并自动补 `start_time` / `end_time` / `fields`
+- 默认展开策略：当前运行环境没有奇安信鹰图 / Hunter key 时不生成 hunter 任务；有 key 时默认追加 hunter
+- Hunter 专用代理配置在 `apps/config/config.ini` 的 `[proxy.hunter]`。`enabled = true` 时，只有 Hunter 通过 `osint_ai.proxy` 读取 SOCKS5 代理；其他 collector 不受影响。
+
+```ini
+[proxy.hunter]
+enabled = false
+scheme = socks5
+host = 127.0.0.1
+port = 1080
+username =
+password =
+```
+
+```json
+{
+  "collector": "hunter",
+  "query": "domain=\"example.com\"",
   "size": 100,
   "priority": "high"
 }
@@ -181,6 +208,7 @@ auto_learn = false
 ## ZeroZone default source policy
 
 - Intent templates and deterministic fallback strategies use the same default collector policy.
-- Without `ZEROZONE_KEY_ID`, default query expansion is `fofa + quake`.
-- With `ZEROZONE_KEY_ID` available in the running process environment, default query expansion is `fofa + quake + zerozone`.
+- Without `ZEROZONE_KEY_ID` and a 奇安信鹰图 / Hunter key, default query expansion is `fofa + quake`.
+- With `ZEROZONE_KEY_ID`, default query expansion appends `zerozone`.
+- With a 奇安信鹰图 / Hunter key, default query expansion appends `hunter`.
 - Strategy files remain query-only: no `dns`, `real_ip`, or `alive_probe` tasks.

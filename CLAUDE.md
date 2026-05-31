@@ -6,8 +6,8 @@
 
 - Claude Code / Codex 全程必须使用中文：工具调用前说明、执行进度、MCP 输入输出解释、错误分析、最终总结都必须中文。除命令、路径、代码标识、JSON 字段、英文专有名词外，不使用英文叙述。
 - 代码不直接调用 LLM。AI/skill 的 JSON 产物只能作为参数传入，代码只做校验、规范化和消费。
-- strategy / 策略模板只允许 FOFA、Quake query。禁止把 `dns`、`real_ip`、`alive_probe` 写进策略。
-- “已确认可达”只能由本轮 `alive_probe` 判定：状态码 `200/302/401` 且标题有意义。FOFA/Quake 单源只能是“待验证”。
+- strategy / 策略模板只允许 FOFA、Quake、zerozone、hunter query。禁止把 `dns`、`real_ip`、`alive_probe` 写进策略。
+- “已确认可达”只能由本轮 `alive_probe` 判定：状态码 `200/302/401` 且标题有意义。FOFA/Quake/zerozone/hunter 单源只能是“待验证”。
 - 输出路径必须锚定项目根：`PROJECT_ROOT`、`runtime.config.OUTPUT_DIR` 或模块内固定根路径。禁止依赖 CWD。
 - `feature_store.py` 保持纯函数；配置、AI resolver 等外部依赖通过参数或回调注入。
 - 不读 `.env`，不输出完整 secret，不存 body 全文。
@@ -18,7 +18,7 @@
 ```text
 collect_server(MCP)
   -> workflow(dev/full)
-  -> collectors(fofa/quake + 后置 dns/real_ip/alive_probe)
+  -> collectors(fofa/quake/zerozone/hunter + 后置 dns/real_ip/alive_probe)
   -> semantic_cleaner(TLS/WAF/多源可信度评分)
   -> report_writer(可信度分层报告)
 ```
@@ -94,7 +94,7 @@ tool: validate_strategy
 input: {"strategy_path": "output/strategy_agent/generated/example.com.iterated.json"}
 ```
 
-成功条件：策略有效，且只包含 FOFA/Quake/zerozone query。  
+成功条件：策略有效，且只包含 FOFA/Quake/zerozone/hunter query。
 无 `strategy_path` 时（默认自主路径）：先按 §2.0 第 2 步 / §3.1 跑专家组生成并保存 strategy，拿到 `strategy_path` 后再回到第 3 步；专家组不可用或失败，才退回让 collect workflow 按 `target_type` 读 `strategies/<category>.json`。仅快速验证或用户明确要纯采集时，可直接跳到第 3 步用模板。  
 失败处理：停止采集，报告校验错误；不要手工修出 dns/real_ip/alive_probe 任务。
 
@@ -220,7 +220,7 @@ dry-run：
 
 策略侧三个独立 agent：
 
-- `strategy_agent`：生成 FOFA/Quake/zerozone query。
+- `strategy_agent`：生成 FOFA/Quake/zerozone/hunter query。
 - `strategy_learning_agent`：从本轮采集结果学习 query 与特征效果。
 - `strategy_memory_agent`：按分类存取长期特征库。
 
@@ -310,7 +310,7 @@ output/strategy_agent/generated/
 可信度分层：
 
 - 已确认可达：本轮 `alive_probe` 来源，状态码 `200/302/401`，标题有意义。
-- 待验证：FOFA/Quake 单源、WAF 拦截、已尝试但未成功确认的资产。
+- 待验证：FOFA/Quake/zerozone/hunter 单源、WAF 拦截、已尝试但未成功确认的资产。
 - 低质量：非 WAF 的 403/404、证书 SAN 不匹配、明显错误页或噪声。
 
 解释规则：

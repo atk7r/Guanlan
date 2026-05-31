@@ -21,7 +21,7 @@ VERIFY_COLLECTORS = {"dns", "real_ip", "alive_probe"}
 
 
 def query_tasks_only(tasks: list[dict]) -> list[dict]:
-    return [task for task in tasks if str(task.get("collector") or "").lower() in {"fofa", "quake", "zerozone"}]
+    return [task for task in tasks if str(task.get("collector") or "").lower() in {"fofa", "quake", "zerozone", "hunter"}]
 
 
 def verify_assets_sync(assets: list[Asset], settings: Settings) -> tuple[list[Asset], dict[str, int]]:

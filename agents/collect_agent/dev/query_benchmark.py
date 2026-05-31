@@ -6,7 +6,7 @@ from collections import defaultdict
 from typing import Any
 
 
-API_COLLECTORS = {"fofa", "quake", "zerozone"}
+API_COLLECTORS = {"fofa", "quake", "zerozone", "hunter"}
 
 
 def select_dev_queries(tasks: list[dict[str, Any]], max_execute_tasks: int = 6) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:

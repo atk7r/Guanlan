@@ -6,7 +6,7 @@
 
 - 读取 collect JSON payload。
 - 调用 AI/skill 生成 learning profile。
-- 统计 FOFA/Quake/zerozone query 的效果。
+- 统计 FOFA/Quake/zerozone/hunter query 的效果。
 - 从已确认或高质量资产中学习字段化特征和目标类型关键词。
 - 计算 score、effect、confidence。
 - 输出 strategy lessons 给 `strategy_memory_agent` 存储。

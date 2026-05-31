@@ -14,7 +14,19 @@ from typing import Dict, Optional
 from agents.collect_agent.config_loader import load_mode_config
 
 
-SENSITIVE_NAMES = ("QUAKE_TOKEN", "FOFA_EMAIL", "FOFA_KEY", "token", "key", "authorization", "api_key")
+SENSITIVE_NAMES = (
+    "QUAKE_TOKEN",
+    "FOFA_EMAIL",
+    "FOFA_KEY",
+    "HUNTER_API_KEY",
+    "QAX_HUNTER_API_KEY",
+    "HUNTER_KEY",
+    "HUNTER_TOKEN",
+    "token",
+    "key",
+    "authorization",
+    "api_key",
+)
 
 
 def mask_secret(value: Optional[str]) -> str:
@@ -91,6 +103,7 @@ class Settings:
                 "quake": 1.0,
                 "fofa": 1.0,
                 "zerozone": 1.0,
+                "hunter": 2.0,
                 "alive_probe": 0.1,
                 "dns": 0.0,
                 "real_ip": 0.0,
@@ -103,6 +116,7 @@ class Settings:
                 "fofa": 2,
                 "quake": 2,
                 "zerozone": 2,
+                "hunter": 1,
                 "real_ip": mode_config.probe_workers,
                 "ai_cleaner": 20,
             },

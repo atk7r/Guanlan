@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from osint_ai.collectors.hunter import is_hunter_configured
 from runtime.config import OUTPUT_DIR
 from runtime.runtime_validate import validate_environment
 
@@ -31,6 +32,7 @@ def detect_environment() -> dict[str, Any]:
         "fofa_configured": bool(os.getenv("FOFA_EMAIL") and os.getenv("FOFA_KEY")),
         "quake_configured": bool(os.getenv("QUAKE_TOKEN")),
         "zerozone_configured": bool(os.getenv("ZEROZONE_KEY_ID")),
+        "hunter_configured": is_hunter_configured(),
     }
     summary["validation"] = validate_environment(summary)
     return summary

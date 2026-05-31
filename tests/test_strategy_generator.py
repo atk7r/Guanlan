@@ -9,7 +9,7 @@ from agents.strategy_agent.strategy_generator import generate_strategy, generate
 
 
 class StrategyGeneratorTests(unittest.TestCase):
-    @patch.dict("os.environ", {"ZEROZONE_KEY_ID": ""})
+    @patch.dict("os.environ", {"ZEROZONE_KEY_ID": "", "HUNTER_API_KEY": ""})
     def test_generate_tasks_defaults_to_two_sources_without_zerozone_key(self) -> None:
         tasks = generate_tasks("Example.COM.", size=25)
 
@@ -18,14 +18,14 @@ class StrategyGeneratorTests(unittest.TestCase):
         self.assertTrue(all(task["size"] == 25 for task in tasks))
         self.assertTrue(all(task["priority"] == "high" for task in tasks))
 
-    @patch.dict("os.environ", {"ZEROZONE_KEY_ID": "demo-key"})
+    @patch.dict("os.environ", {"ZEROZONE_KEY_ID": "demo-key", "HUNTER_API_KEY": ""})
     def test_generate_tasks_includes_zerozone_when_key_configured(self) -> None:
         tasks = generate_tasks("example.com")
 
         self.assertEqual([task["collector"] for task in tasks], ["fofa", "quake", "zerozone"])
         self.assertEqual([task["query"] for task in tasks], ['domain="example.com"', 'domain:"example.com"', "example.com"])
 
-    @patch.dict("os.environ", {"ZEROZONE_KEY_ID": "demo-key"})
+    @patch.dict("os.environ", {"ZEROZONE_KEY_ID": "demo-key", "HUNTER_API_KEY": ""})
     def test_generate_strategy_query_intents_follow_generated_tasks(self) -> None:
         strategy = generate_strategy("example.com")
 
@@ -36,6 +36,12 @@ class StrategyGeneratorTests(unittest.TestCase):
         ]
         self.assertEqual(task_collectors, ["fofa", "quake", "zerozone"])
         self.assertEqual(mapping_collectors, task_collectors)
+
+    @patch.dict("os.environ", {"ZEROZONE_KEY_ID": "", "HUNTER_API_KEY": "demo-key"})
+    def test_generate_tasks_includes_hunter_when_key_configured(self) -> None:
+        tasks = generate_tasks("example.com")
+
+        self.assertEqual([task["collector"] for task in tasks], ["fofa", "quake", "hunter"])
 
 
 if __name__ == "__main__":

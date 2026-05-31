@@ -2,7 +2,7 @@
 
 Add a new collector: implement _build_<name> and register it in _BUILDERS.
 Add a new filter key: add a branch in _fofa_field / _quake_field /
-_zerozone_field.
+_zerozone_field / _hunter_field.
 """
 
 from __future__ import annotations
@@ -10,19 +10,22 @@ from __future__ import annotations
 from typing import Any
 
 _BUILDERS: dict[str, Any] = {}
-# 基础默认源：始终包含 FOFA / Quake。zerozone 由 default_intent_collectors()
-# 按环境是否配置 ZEROZONE_KEY_ID 动态追加，未配 key 时不进默认展开。
+# 基础默认源始终包含 FOFA / Quake；zerozone / hunter 由
+# default_intent_collectors() 按当前运行环境中是否配置对应 key 动态追加。
 DEFAULT_INTENT_COLLECTORS = ["fofa", "quake"]
 
 
 def default_intent_collectors() -> list[str]:
-    """默认展开使用的采集源：配置了 0.zone key 时追加 zerozone，否则只用 FOFA/Quake。"""
+    """默认展开使用的采集源：按当前运行环境中的 key 动态追加可用平台。"""
     # 延迟 import 规避 collectors 包内的循环依赖。
+    from osint_ai.collectors.hunter import is_hunter_configured
     from osint_ai.collectors.zerozone import is_zerozone_configured
 
     collectors = list(DEFAULT_INTENT_COLLECTORS)
     if is_zerozone_configured():
         collectors.append("zerozone")
+    if is_hunter_configured():
+        collectors.append("hunter")
     return collectors
 
 
@@ -243,3 +246,60 @@ def _zerozone_field(key: str, value: Any) -> str:
     if key == "host":
         return f"url=={value}"
     raise ValueError(f"unsupported filter key for zerozone: {key!r}")
+
+
+# ---------------------------------------------------------------------------
+# 奇安信鹰图 / Hunter dialect
+# ---------------------------------------------------------------------------
+
+@register("hunter")
+def _build_hunter(filters: dict[str, Any]) -> str:
+    return " and ".join(_hunter_field(k, v) for k, v in filters.items())
+
+
+def _hunter_field(key: str, value: Any) -> str:
+    if key == "domain":
+        return f'domain="{value}"'
+    if key == "title":
+        if isinstance(value, list):
+            inner = " or ".join(f'web.title="{v}"' for v in value)
+            return f"({inner})"
+        return f'web.title="{value}"'
+    if key == "title_any":
+        inner = " or ".join(f'web.title="{v}"' for v in value)
+        return f"({inner})"
+    if key == "port":
+        return f'ip.port="{value}"'
+    if key == "protocol":
+        return f'protocol="{value}"'
+    if key == "country":
+        return f'ip.country="{value}"'
+    if key == "cert":
+        return f'cert="{value}"'
+    if key == "body":
+        return f'web.body="{value}"'
+    if key == "banner":
+        return f'banner="{value}"'
+    if key == "ip":
+        return f'ip="{value}"'
+    if key == "server":
+        return f'header.server="{value}"'
+    if key == "product":
+        return f'product.name="{value}"'
+    if key == "app":
+        return f'product.name="{value}"'
+    if key == "icon_hash":
+        return f'web.icon="{value}"'
+    if key == "path":
+        return f'url="{value}"'
+    if key == "url":
+        return f'url="{value}"'
+    if key == "header":
+        return f'header="{value}"'
+    if key == "org":
+        return f'as_org="{value}"'
+    if key == "icp":
+        return f'icp="{value}"'
+    if key == "host":
+        return f'domain="{value}"'
+    raise ValueError(f"unsupported filter key for hunter: {key!r}")

@@ -5,14 +5,14 @@
 ## 职责
 
 - 根据目标信息生成 `query_intents`。
-- 将 query intent 映射为 FOFA/Quake/zerozone query task。
+- 将 query intent 映射为 FOFA/Quake/zerozone/hunter query task。
 - 读取分类策略特征库 hints，补充或加权 query。
 - 读取和校验外部 strategy JSON。
 - 加载 strategy 相关 skill 文档。
 
 ## 不做的事
 
-- 不执行 FOFA/Quake/zerozone。
+- 不执行 FOFA/Quake/zerozone/hunter。
 - 不执行 DNS、real_ip、alive_probe。
 - 不读取 `.env`。
 - 不读取采集凭证。
@@ -23,7 +23,7 @@
 策略生成由 AI skill 专家组（生成 / 审核 / 补充）驱动，由 agent 编排现有 skill 与 MCP 工具，不写新代码、不触采集代码。专家组角色映射：
 
 - 生成（意图）：`query_intelligence` skill 设计抽象 `query_intents`（查什么、scope、信号、评分）。
-- 生成（query）：`query_generation` skill 把 intents 翻成最终可执行的 FOFA/Quake/0.zone query 字符串，**query 全部由 AI 按平台语法生成**。
+- 生成（query）：`query_generation` skill 把 intents 翻成最终可执行的 FOFA/Quake/0.zone/Hunter query 字符串，**query 全部由 AI 按平台语法生成**。
 - 补充：`query_intelligence` 的 Category Feature Analyst，折入 `retrieve_strategy_hints` 的记忆特征与 base 策略中的高价值特征。
 - 审核：`strategy_reviewer` skill（含 Query Quality Reviewer / Noise and Cost Reviewer），校验语法、scope、去重、size。
 
@@ -65,15 +65,15 @@ target
   - 流 1 回退 `build_strategy_from_template`（种类模板，最终保底 `generate_tasks`）。
   - 流 2 回退 `base_strategy` 本身（记忆策略原样使用）。
 - 兜底只告警，不中断；采集始终拿到一份合法的 query-only 策略。
-- 策略生成全程不需要任何密钥；FOFA/Quake/zerozone 凭证只在 collect-agent 采集阶段由代码使用。
+- 策略生成全程不需要任何密钥；FOFA/Quake/zerozone/hunter 凭证只在 collect-agent 采集阶段由代码使用。
 
 ## 与记忆 agent 的关系
 
 `strategy_memory_agent` 返回的是分类策略特征库 hints。`strategy_agent` 只能把 hints 用于：
 
-- `supplement`：补充 scoped FOFA/Quake/zerozone query。
-- `boost`：提高已有 FOFA/Quake/zerozone query 的 priority 或 size。
-- `downweight`：降低已有 FOFA/Quake/zerozone query 的 priority 或 size，不能删除基础 query。
+- `supplement`：补充 scoped FOFA/Quake/zerozone/hunter query。
+- `boost`：提高已有 FOFA/Quake/zerozone/hunter query 的 priority 或 size。
+- `downweight`：降低已有 FOFA/Quake/zerozone/hunter query 的 priority 或 size，不能删除基础 query。
 - `caution`：写入说明，不改变采集事实。
 
 特征库不能替代基础采集，不能跳过默认映射平台采集，不能跳过 DNS、real_ip、alive_probe。
@@ -122,13 +122,14 @@ target
 }
 ```
 
-`render_strategy_variables` 在变量替换后自动调用 `osint_ai/collectors/query_builder.expand_intents`，将每个 intent 展开为采集任务，已有的 `tasks` 字段不受影响（向后兼容）。默认展开源由 `default_intent_collectors()` 按环境动态决定：始终包含 FOFA / Quake；当配置了 `ZEROZONE_KEY_ID` 时追加 zerozone（0.zone），未配 key 则不展开 zerozone，避免产生注定被跳过的任务。显式传入 `collectors` 时按指定列表展开，不受环境影响。
+`render_strategy_variables` 在变量替换后自动调用 `osint_ai/collectors/query_builder.expand_intents`，将每个 intent 展开为采集任务，已有的 `tasks` 字段不受影响（向后兼容）。默认展开源由 `default_intent_collectors()` 按环境动态决定：始终包含 FOFA / Quake；当配置了 `ZEROZONE_KEY_ID` 时追加 zerozone（0.zone）；当配置了奇安信鹰图 / Hunter key 时追加 hunter。未配对应 key 则不展开对应任务，避免产生注定被跳过的任务。显式传入 `collectors` 时按指定列表展开，不受环境影响。
 
 新增采集器只需在 `query_builder.py` 用 `@register` 注册一个方言函数，无需修改任何模板文件。
 
 ## ZeroZone default source policy
 
 - `render_strategy_variables()` and `strategy_generator.generate_tasks()` now share the same collector policy.
-- Without `ZEROZONE_KEY_ID`, deterministic fallback expansion is `fofa + quake`.
-- With `ZEROZONE_KEY_ID` in the running process environment, deterministic fallback expansion is `fofa + quake + zerozone`.
-- `HINT_COLLECTORS` includes `zerozone`, so memory hints may supplement or weight zerozone query work as part of the query-only strategy layer.
+- Without `ZEROZONE_KEY_ID` and a 奇安信鹰图 / Hunter key, deterministic fallback expansion is `fofa + quake`.
+- With `ZEROZONE_KEY_ID`, deterministic fallback expansion appends `zerozone`.
+- With a 奇安信鹰图 / Hunter key, deterministic fallback expansion appends `hunter`.
+- `HINT_COLLECTORS` includes `zerozone` and `hunter`, so memory hints may supplement or weight those query tasks as part of the query-only strategy layer.

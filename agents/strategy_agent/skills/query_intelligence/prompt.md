@@ -43,8 +43,8 @@ Rules:
 - First decompose target input into asset clues.
 - Then generate abstract query intents.
 - When `base_strategy` is non-empty, treat its intents as the baseline and only optimize/supplement them; do not regenerate from zero or shrink its scope coverage.
-- Do NOT output a `query_tasks` array and do NOT treat `platform_mapping` as final. Final, executable FOFA/Quake/0.zone query strings are produced downstream by the `query_generation` Skill.
+- Do NOT output a `query_tasks` array and do NOT treat `platform_mapping` as final. Final, executable FOFA/Quake/0.zone/Hunter query strings are produced downstream by the `query_generation` Skill.
 - `platform_mapping`, if present, is an optional hint; every intent must still describe an explicit target-bound scope (domain, IP, CIDR, organization, certificate subject, or equivalent).
 - Score each intent by target relevance, false-positive risk, coverage, platform support, query cost, and verification value.
-- Treat FOFA/Quake/0.zone discoveries as candidates only; collect-agent must later run DNS, real_ip, and alive_probe.
+- Treat FOFA/Quake/0.zone/Hunter discoveries as candidates only; collect-agent must later run DNS, real_ip, and alive_probe.
 - Do not include forbidden fields, credentials, request headers, shell instructions, command fields, exploit logic, payloads, brute-force, or bypass guidance.

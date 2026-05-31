@@ -28,8 +28,8 @@ FORBIDDEN_TASK_FIELDS = {
     "x-quake-token",
 }
 
-ALLOWED_COLLECTORS = {"quake", "fofa", "zerozone", "dns", "alive_probe", "real_ip"}
-HINT_COLLECTORS = {"quake", "fofa", "zerozone"}
+ALLOWED_COLLECTORS = {"quake", "fofa", "zerozone", "hunter", "dns", "alive_probe", "real_ip"}
+HINT_COLLECTORS = {"quake", "fofa", "zerozone", "hunter"}
 
 
 @dataclass
@@ -87,7 +87,7 @@ class StrategyHint:
             raise ValueError("hint.type must be boost, supplement, downweight or caution")
         collector = data.get("collector")
         if collector is not None and collector not in HINT_COLLECTORS:
-            raise ValueError("hint.collector must be fofa or quake")
+            raise ValueError("hint.collector must be fofa, quake, zerozone or hunter")
         return cls(
             type=hint_type,
             collector=collector,
@@ -120,7 +120,7 @@ def _validate_task(task: Dict[str, Any]) -> None:
     collector = task.get("collector")
     if collector not in ALLOWED_COLLECTORS:
         raise ValueError(f"collector must be one of {sorted(ALLOWED_COLLECTORS)}")
-    if collector in {"quake", "fofa", "zerozone"} and not task.get("query"):
+    if collector in {"quake", "fofa", "zerozone", "hunter"} and not task.get("query"):
         raise ValueError(f"{collector} task requires query")
     if collector in {"dns", "real_ip"} and not task.get("target"):
         raise ValueError(f"{collector} task requires target")

@@ -40,6 +40,18 @@ class CollectAgentConfig:
         raise ValueError("mode must be full or dev")
 
 
+@dataclass(frozen=True)
+class Socks5ProxyConfig:
+    """SOCKS5 proxy settings for collectors that explicitly opt in."""
+
+    enabled: bool
+    scheme: str = "socks5"
+    host: str = "127.0.0.1"
+    port: int = 1080
+    username: str = ""
+    password: str = ""
+
+
 def load_collect_agent_config(config_path: str | Path = DEFAULT_CONFIG_PATH) -> CollectAgentConfig:
     """Load collect_agent config in one place; callers must not use configparser directly."""
     parser = _read_parser(config_path)
@@ -71,6 +83,28 @@ def is_auto_learn_enabled(config_path: str | Path = DEFAULT_CONFIG_PATH) -> bool
     （main.py）；run_collect_workflow 与 MCP run_collect 始终保持纯采集，不受此开关影响。
     """
     return _read_parser(config_path).getboolean("learning", "auto_learn", fallback=False)
+
+
+def load_hunter_proxy_config(config_path: str | Path = DEFAULT_CONFIG_PATH) -> Socks5ProxyConfig:
+    """Load Hunter's optional SOCKS5 proxy config.
+
+    The proxy module is collector-agnostic, but this config gate is currently
+    only consumed by the Hunter collector.
+    """
+    parser = _read_parser(config_path)
+    section = "proxy.hunter"
+    if not parser.has_section(section):
+        return Socks5ProxyConfig(enabled=False)
+    config = Socks5ProxyConfig(
+        enabled=parser.getboolean(section, "enabled", fallback=False),
+        scheme=parser.get(section, "scheme", fallback="socks5"),
+        host=parser.get(section, "host", fallback="127.0.0.1"),
+        port=parser.getint(section, "port", fallback=1080),
+        username=parser.get(section, "username", fallback=""),
+        password=parser.get(section, "password", fallback=""),
+    )
+    _validate_proxy_config(config)
+    return config
 
 
 def load_mode_config(mode: str, config_path: str | Path = DEFAULT_CONFIG_PATH) -> CollectModeConfig:
@@ -119,4 +153,15 @@ def _validate_mode_config(config: CollectModeConfig) -> None:
         raise ValueError(f"{config.mode}.asset_timeout must be positive")
     if config.max_assets < 1:
         raise ValueError(f"{config.mode}.max_assets must be >= 1")
+
+
+def _validate_proxy_config(config: Socks5ProxyConfig) -> None:
+    if not config.enabled:
+        return
+    if config.scheme not in {"socks5", "socks5h"}:
+        raise ValueError("proxy.hunter.scheme must be socks5 or socks5h")
+    if not config.host.strip():
+        raise ValueError("proxy.hunter.host is required when enabled")
+    if config.port < 1 or config.port > 65535:
+        raise ValueError("proxy.hunter.port must be between 1 and 65535")
 

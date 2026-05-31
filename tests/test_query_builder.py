@@ -131,6 +131,23 @@ class ZerozoneDialectTests(unittest.TestCase):
         )
 
 
+class HunterDialectTests(unittest.TestCase):
+    def test_domain_uses_hunter_domain_filter(self) -> None:
+        self.assertEqual(qb.build_query("hunter", {"domain": "a.com"}), 'domain="a.com"')
+
+    def test_multi_field_joined_with_and(self) -> None:
+        self.assertEqual(
+            qb.build_query("hunter", {"domain": "a.com", "port": 443}),
+            'domain="a.com" and ip.port="443"',
+        )
+
+    def test_title_any_or_group(self) -> None:
+        self.assertEqual(
+            qb.build_query("hunter", {"title_any": ["Login", "SSO"]}),
+            '(web.title="Login" or web.title="SSO")',
+        )
+
+
 class BuildQueryErrorTests(unittest.TestCase):
     def test_unknown_collector(self) -> None:
         with self.assertRaises(ValueError):
@@ -145,7 +162,7 @@ class BuildQueryErrorTests(unittest.TestCase):
             qb.build_query("fofa", {"nonexistent": "x"})
 
 
-@patch.dict("os.environ", {"ZEROZONE_KEY_ID": ""})
+@patch.dict("os.environ", {"ZEROZONE_KEY_ID": "", "HUNTER_API_KEY": ""})
 class ExpandIntentTests(unittest.TestCase):
     def test_default_collectors_are_fofa_and_quake_without_key(self) -> None:
         tasks = qb.expand_intent({"filters": {"domain": "a.com"}})
@@ -155,6 +172,16 @@ class ExpandIntentTests(unittest.TestCase):
     def test_default_includes_zerozone_when_key_configured(self) -> None:
         tasks = qb.expand_intent({"filters": {"domain": "a.com"}})
         self.assertEqual([t["collector"] for t in tasks], ["fofa", "quake", "zerozone"])
+
+    @patch.dict("os.environ", {"HUNTER_API_KEY": "demo-key"})
+    def test_default_includes_hunter_when_key_configured(self) -> None:
+        tasks = qb.expand_intent({"filters": {"domain": "a.com"}})
+        self.assertEqual([t["collector"] for t in tasks], ["fofa", "quake", "hunter"])
+
+    @patch.dict("os.environ", {"ZEROZONE_KEY_ID": "demo-zone", "HUNTER_API_KEY": "demo-hunter"})
+    def test_default_includes_zerozone_and_hunter_when_both_keys_configured(self) -> None:
+        tasks = qb.expand_intent({"filters": {"domain": "a.com"}})
+        self.assertEqual([t["collector"] for t in tasks], ["fofa", "quake", "zerozone", "hunter"])
 
     def test_carries_size_priority_and_purpose(self) -> None:
         intent = {
@@ -184,6 +211,11 @@ class ExpandIntentTests(unittest.TestCase):
         self.assertEqual(tasks[0]["collector"], "zerozone")
         self.assertEqual(tasks[0]["query"], "a.com")
 
+    def test_hunter_can_be_requested_explicitly(self) -> None:
+        tasks = qb.expand_intent({"filters": {"domain": "a.com"}}, collectors=["hunter"])
+        self.assertEqual(tasks[0]["collector"], "hunter")
+        self.assertEqual(tasks[0]["query"], 'domain="a.com"')
+
     def test_expand_intents_flattens_all(self) -> None:
         intents = [
             {"filters": {"domain": "a.com"}},
@@ -211,6 +243,7 @@ class RegisterTests(unittest.TestCase):
         self.assertIn("fofa", collectors)
         self.assertIn("quake", collectors)
         self.assertIn("zerozone", collectors)
+        self.assertIn("hunter", collectors)
 
 
 if __name__ == "__main__":

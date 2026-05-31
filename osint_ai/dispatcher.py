@@ -14,6 +14,7 @@ from typing import Any, Dict, Iterable, List
 from osint_ai.collectors.alive_probe import alive_probe, async_alive_probe
 from osint_ai.collectors.dns import dns_lookup
 from osint_ai.collectors.fofa import async_fofa_search, fofa_search
+from osint_ai.collectors.hunter import async_hunter_search, hunter_search
 from osint_ai.collectors.quake import async_quake_search, quake_search
 from osint_ai.collectors.real_ip import analyze_real_ip, import_historical_dns
 from osint_ai.collectors.zerozone import async_zerozone_search, zerozone_search
@@ -68,6 +69,17 @@ def dispatch_task(
             query_type=str(task_data.get("query_type") or "site"),
             size=task.size,
             page=int(task_data.get("page") or task.start or 1),
+            settings=settings,
+        )
+    elif task.collector == "hunter":
+        if not task.query:
+            return []
+        assets = hunter_search(
+            task.query,
+            size=task.size,
+            page=int(task_data.get("page") or task.start or 1),
+            start_time=task_data.get("start_time"),
+            end_time=task_data.get("end_time"),
             settings=settings,
         )
     elif task.collector == "dns":
@@ -132,6 +144,18 @@ async def async_dispatch_task(
             query_type=str(task_data.get("query_type") or "site"),
             size=task.size,
             page=int(task_data.get("page") or task.start or 1),
+            settings=settings,
+            timeout=settings.timeout,
+            retry=retry,
+            backoff=backoff,
+        )
+    elif task.collector == "hunter":
+        assets = await async_hunter_search(
+            task.query or "",
+            size=task.size,
+            page=int(task_data.get("page") or task.start or 1),
+            start_time=task_data.get("start_time"),
+            end_time=task_data.get("end_time"),
             settings=settings,
             timeout=settings.timeout,
             retry=retry,

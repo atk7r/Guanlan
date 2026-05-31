@@ -339,6 +339,7 @@ def _sanitize_environment(summary: dict[str, Any]) -> dict[str, Any]:
         "fofa_configured",
         "quake_configured",
         "zerozone_configured",
+        "hunter_configured",
         "validation",
     }
     return {key: value for key, value in summary.items() if key in allowed}

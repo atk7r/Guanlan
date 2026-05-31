@@ -4,7 +4,7 @@
 
 Generate defensive asset-mapping query design from target information and the category strategy feature store.
 
-This Skill is operated by AI. It first decomposes target clues, then uses an internal expert review group to produce abstract `query_intents`. It is the strategy (intent) generator only; the downstream `query_generation` Skill turns intents into final FOFA/Quake/0.zone query strings. It must not execute collectors, read secrets, or call local tools.
+This Skill is operated by AI. It first decomposes target clues, then uses an internal expert review group to produce abstract `query_intents`. It is the strategy (intent) generator only; the downstream `query_generation` Skill turns intents into final FOFA/Quake/0.zone/Hunter query strings. It must not execute collectors, read secrets, or call local tools.
 
 ## Internal Expert Review
 
@@ -92,9 +92,9 @@ The internal dialogue must not be printed. Final output must be exactly one JSON
 - Generate abstract `query_intents` only; do not emit `query_tasks` or final query strings (the `query_generation` Skill does that downstream).
 - `mode=design_only` / `executable_strategy`: generate intents from scratch (flow 1).
 - `mode=optimize` requires a non-empty `base_strategy`: optimize and supplement the baseline intents rather than regenerate from scratch (flow 2).
-- Allowed platforms for `platform_mapping` hints: `fofa`, `quake`, `zerozone`.
+- Allowed platforms for `platform_mapping` hints: `fofa`, `quake`, `zerozone`, `hunter`.
 - Every intent must include explicit scope such as domain, root domain, IP, CIDR, organization, certificate subject, or equivalent target-bound scope.
-- Treat FOFA/Quake/0.zone discoveries as candidates only. They require collect-agent DNS/real_ip/alive_probe before being called confirmed reachable assets.
+- Treat FOFA/Quake/0.zone/Hunter discoveries as candidates only. They require collect-agent DNS/real_ip/alive_probe before being called confirmed reachable assets.
 - Do not include exploit, POC, payload, shell, brute-force, bypass, credentials, request headers, cookies, tokens, or local environment data.
 
 ## Platform Mapping Hints

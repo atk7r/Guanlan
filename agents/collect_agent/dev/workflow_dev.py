@@ -52,7 +52,7 @@ def run_dev_workflow(args: argparse.Namespace, environment_summary: dict[str, An
     if dev_tasks:
         queries_tested, current_assets, verification_summary = _execute_dev_tasks(dev_tasks, errors, settings=settings, progress=progress)
     else:
-        _progress(progress, "没有符合 dev mode 条件的高优先级 FOFA / Quake / zerozone query 任务")
+        _progress(progress, "没有符合 dev mode 条件的高优先级 FOFA / Quake / zerozone / Hunter query 任务")
         verification_summary = {"input_assets": 0, "dns_targets": 0, "real_ip_targets": 0, "alive_probe_targets": 0, "dns_assets": 0, "real_ip_assets": 0, "alive_probe_assets": 0, "alive_probe_failures": 0, "unreachable_reasons": {}}
 
     finished_at = _utc_now()
