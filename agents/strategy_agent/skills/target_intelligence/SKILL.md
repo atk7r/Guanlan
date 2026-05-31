@@ -76,6 +76,10 @@ The internal dialogue must not be printed. Final output must be exactly one JSON
 - Do not generate collection tasks in this Skill.
 - Do not generate exploit, POC, payload, shell, or command content.
 
+## Self-check
+
+After producing the JSON, call the strategy-agent MCP tool `validate_target_profile` with `{"profile": <output>}`. If it returns `valid=false`, fix the structure per `errors` and regenerate before passing the profile downstream.
+
 ## Forbidden Fields
 
 ```text

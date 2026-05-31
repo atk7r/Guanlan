@@ -51,7 +51,9 @@
 ## 使用流程
 
 ```text
-propose_canonicalization  →  term_canonicalizer(本 skill)  →  remember_lessons(lessons, alias_map=本输出)
+propose_canonicalization  →  term_canonicalizer(本 skill)  →  validate_alias_map(自检)  →  remember_lessons(lessons, alias_map=本输出)
 ```
+
+产出 `alias_map` 后、调 `remember_lessons` 之前，先调 memory-agent 的 `validate_alias_map` 做确定性自检；返回 `valid=false` 时按 `errors` 修正后重出，不要把结构非法的 `alias_map` 传入 `remember_lessons`。
 
 `alias_map` 仅在 `apps/config/config.ini` 的 `[strategy_memory] semantic_dedup = true` 时生效；否则只做表层归一化。

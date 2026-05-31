@@ -8,6 +8,7 @@ from typing import Any
 
 from agents.strategy_learning_agent.learner import learn_from_collect_result
 from agents.strategy_learning_agent.profile_builder import build_learning_config, profile_to_dict
+from osint_ai.ai.ai_output_validation import validate_learning_profile
 from osint_mcp.memory_server.tools import propose_canonicalization, remember_lessons
 
 
@@ -25,6 +26,12 @@ def ping() -> dict[str, Any]:
 def build_learning_profile(ai_profile: dict[str, Any]) -> dict[str, Any]:
     config = build_learning_config(ai_profile)
     return {"learning_config": profile_to_dict(config)}
+
+
+def validate_learning_profile_object(profile: dict[str, Any]) -> dict[str, Any]:
+    """确定性校验 learning_profile skill 输出，供 agent 自检。"""
+    errors = validate_learning_profile(profile)
+    return {"valid": not errors, "errors": errors}
 
 
 def learn_from_collect_json(

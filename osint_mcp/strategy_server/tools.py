@@ -9,6 +9,7 @@ from typing import Any
 from agents.strategy_agent.hint_applier import apply_memory_hints as apply_hints
 from agents.strategy_agent.skill_loader import list_available_skills, load_skill_metadata, load_skill_prompt
 from agents.strategy_agent.strategy_bridge import load_strategy_file, validate_strategy_tasks
+from osint_ai.ai.ai_output_validation import validate_query_intents, validate_target_profile
 from agents.strategy_agent.strategy_generator import generate_strategy
 from agents.strategy_agent.strategy_library import load_base_strategy, render_strategy_variables
 from agents.strategy_memory_agent.taxonomy import normalize_target_category
@@ -116,6 +117,18 @@ def validate_strategy_object(strategy: dict[str, Any]) -> dict[str, Any]:
 
 def validate_strategy_file(path: str) -> dict[str, Any]:
     return validate_strategy_object(load_strategy_file(path))
+
+
+def validate_target_profile_object(profile: dict[str, Any]) -> dict[str, Any]:
+    """确定性校验 target_intelligence 输出的 target_profile，供 agent 自检。"""
+    errors = validate_target_profile(profile)
+    return {"valid": not errors, "errors": errors}
+
+
+def validate_query_intents_object(query_intents: Any) -> dict[str, Any]:
+    """确定性校验 query_intelligence 输出的 query_intents，供 agent 自检。"""
+    errors = validate_query_intents(query_intents)
+    return {"valid": not errors, "errors": errors}
 
 
 def save_strategy_object(strategy: dict[str, Any], output_path: str | None = None) -> dict[str, Any]:

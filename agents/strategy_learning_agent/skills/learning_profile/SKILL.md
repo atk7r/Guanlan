@@ -42,3 +42,7 @@ This Skill does not learn from assets directly and does not execute collectors. 
 - Keywords must be inferred from input context, not from a hardcoded code list.
 - Keywords only support strategy learning statistics; they do not confirm reachability.
 - `keyword_candidates` are reusable terms that may become next-round FOFA/Quake field query supplements after they are observed in collect results.
+
+## Self-check
+
+After producing the JSON, call the learning-agent MCP tool `validate_learning_profile` with `{"profile": <output>}`. If it returns `valid=false`, fix per `errors` (list fields must be arrays, `max_learned_keywords` in [1,50]) and regenerate before the learner consumes it.

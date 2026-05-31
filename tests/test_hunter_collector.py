@@ -13,7 +13,7 @@ class HunterParserTests(unittest.TestCase):
         data = {
             "code": 200,
             "data": {
-                "list": [
+                "arr": [
                     {
                         "ip": "192.0.2.10",
                         "port": 443,
@@ -21,7 +21,7 @@ class HunterParserTests(unittest.TestCase):
                         "protocol": "https",
                         "url": "https://mail.example.com",
                         "web_title": "Example Mail",
-                        "header_server": "nginx",
+                        "company": "Example Org",
                         "status_code": 200,
                     }
                 ]
@@ -44,11 +44,12 @@ class HunterParserTests(unittest.TestCase):
     def test_params_encode_query_and_bucket_page_size(self) -> None:
         params = _params('ip="1.1.1.1"', "secret", size=25, page=2, start_time="2025-01-01", end_time="2025-02-01")
         self.assertEqual(params["api-key"], "secret")
-        self.assertEqual(params["query"], "aXA9IjEuMS4xLjEi")
+        self.assertEqual(params["search"], "aXA9IjEuMS4xLjEi")
         self.assertEqual(params["page"], 2)
         self.assertEqual(params["page_size"], 50)
-        self.assertEqual(params["start_time"], "2025-01-01")
-        self.assertEqual(params["end_time"], "2025-02-01")
+        self.assertEqual(params["is_web"], 3)
+        self.assertEqual(params["start_time"], "2025-01-01 00:00:00")
+        self.assertEqual(params["end_time"], "2025-02-01 23:59:59")
 
 
 class HunterCredentialTests(unittest.TestCase):
@@ -60,6 +61,11 @@ class HunterCredentialTests(unittest.TestCase):
         with patch.dict("os.environ", {"QAX_HUNTER_API_KEY": "alias-key"}, clear=True):
             self.assertTrue(is_hunter_configured())
             self.assertEqual(get_hunter_api_key(), "alias-key")
+
+    def test_qianxin_hunter_primary_key_is_supported(self) -> None:
+        with patch.dict("os.environ", {"QIANXIN_HUNTER_API_KEY": "primary-key"}, clear=True):
+            self.assertTrue(is_hunter_configured())
+            self.assertEqual(get_hunter_api_key(), "primary-key")
 
 
 if __name__ == "__main__":

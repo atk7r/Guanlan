@@ -14,7 +14,7 @@ Use an internal expert dialogue before producing the final JSON:
 - FOFA Syntax Specialist: write FOFA dialect with full syntax.
 - Quake Syntax Specialist: write Quake dialect with full syntax.
 - 0.zone Syntax Specialist: write 0.zone dialect with full syntax.
-- Hunter Syntax Specialist: write 奇安信鹰图 / Hunter (`api.hunter.how`) dialect with full syntax.
+- Hunter Syntax Specialist: write 奇安信鹰图 Hunter (`hunter.qianxin.com`) dialect with full syntax.
 - Syntax Validator: check balanced quotes/parentheses, valid field names and operators per platform, and deduplicate.
 
 The internal dialogue must not be printed. Final output must be exactly one JSON object.
@@ -62,3 +62,7 @@ The internal dialogue must not be printed. Final output must be exactly one JSON
 - Use Chinese in `purpose` and rationale fields.
 - Treat FOFA/Quake/0.zone/Hunter discoveries as candidates only; collect-agent must later run DNS, real_ip, and alive_probe before any asset is called confirmed reachable.
 - Do not include forbidden fields: `command`, `shell`, `headers`, `token`, `api_key`, `key`, `cookie`, `cookies`, `env`, `password`, `secret`, `authorization`, `x-quaketoken`, `x-quake-token`. Do not generate exploit, POC, payload, shell, brute-force, or bypass guidance.
+
+## Self-check
+
+After producing `query_tasks`, validate them before saving or collecting: the strategy-agent `validate_strategy_object` / collect-agent `validate_strategy` path runs a deterministic query linter (balanced quotes/parentheses, per-platform field whitelist, target-bound scope, size ≤ 100) and rejects tasks that fail. If validation reports errors, fix the offending query strings and regenerate — do not hand unvalidated queries to collection.

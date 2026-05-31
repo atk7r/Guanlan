@@ -27,6 +27,11 @@ def propose_canonicalization(lessons: list[dict[str, Any]]) -> dict[str, Any]:
     return mcp_tools.propose_canonicalization(lessons=lessons)
 
 
+@mcp.tool(description="确定性校验 term_canonicalizer skill 输出的 alias_map（嵌套结构 {field:{variant:{canonical,confidence}}}、confidence∈[0,1]、canonical 可为 null），返回 {valid, errors}，供 agent 在 remember_lessons(alias_map=...) 之前自检、不过则按 errors 重生成；不调用 LLM。指令示例：调用 validate_alias_map，参数 {\"alias_map\": {\"title\": {\"统一身份认证\": {\"canonical\": \"统一认证\", \"confidence\": 0.92}}}}。")
+def validate_alias_map(alias_map: dict[str, Any]) -> dict[str, Any]:
+    return mcp_tools.validate_alias_map_object(alias_map=alias_map)
+
+
 @mcp.tool(description="从本地分类策略特征库检索 hints，供 strategy-agent 加权和补充 query；支持按 target_category 分类过滤，例如 education、enterprise、government、healthcare、research、generic。指令示例：调用 retrieve_strategy_hints，参数 {\"target_category\": \"education\", \"region\": \"cn\", \"limit\": 10}。")
 async def retrieve_strategy_hints(
     target: str | None = None,

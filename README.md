@@ -103,9 +103,9 @@ auto_learn = false
 
 奇安信鹰图 / Hunter API：
 
-- 凭证环境变量：优先使用 `HUNTER_API_KEY`，兼容 `QAX_HUNTER_API_KEY` / `HUNTER_KEY` / `HUNTER_TOKEN`
-- 查询接口：`GET https://api.hunter.how/search`
-- Hunter 查询会由 collector 做 Base64 URL 编码，并自动补 `start_time` / `end_time` / `fields`
+- 凭证环境变量：优先使用 `QIANXIN_HUNTER_API_KEY`，兼容 `QAX_HUNTER_API_KEY` / `QIANXIN_HUNTER_KEY`
+- 查询接口：`GET https://hunter.qianxin.com/openApi/search`
+- Hunter 查询会由 collector 把语句做 URL 安全 Base64 编码写入 `search` 参数，并自动补 `page` / `page_size` / `is_web` / `start_time` / `end_time`
 - 默认展开策略：当前运行环境没有奇安信鹰图 / Hunter key 时不生成 hunter 任务；有 key 时默认追加 hunter
 - Hunter 专用代理配置在 `apps/config/config.ini` 的 `[proxy.hunter]`。`enabled = true` 时，只有 Hunter 通过 `osint_ai.proxy` 读取 SOCKS5 代理；其他 collector 不受影响。
 

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from agents.strategy_agent.schemas import FORBIDDEN_TASK_FIELDS, validate_tasks
+from osint_ai.ai.ai_output_validation import validate_query_tasks
 
 
 def load_strategy_file(path: str | Path) -> dict[str, Any]:
@@ -58,6 +59,7 @@ def sanitize_tasks(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def validate_strategy_tasks(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     safe_tasks = sanitize_tasks(tasks)
     errors = validate_tasks(safe_tasks)
+    errors.extend(validate_query_tasks(safe_tasks))
     if errors:
         raise ValueError("; ".join(errors))
     return safe_tasks

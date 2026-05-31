@@ -235,14 +235,16 @@ dry-run：
 策略由 AI skill 专家组（生成 / 审核 / 补充）生成，由 agent 编排现有 skill 与 MCP 工具完成，不新增代码、不触采集代码、不涉及任何密钥。详见 `agents/strategy_agent/README.md`。
 
 - 生成（意图）：`query_intelligence` skill 设计抽象 `query_intents`。
-- 生成（query）：`query_generation` skill 把 intents 翻成各平台 query 字符串，**query 全部由 AI 生成**（代码 `query_builder` 降级为失败兜底 + 语法 linter 白名单）。
+- 生成（query）：`query_generation` skill 把 intents 翻成各平台 query 字符串，**query 全部由 AI 生成**（代码 `query_builder` 降级为失败兜底；query 字符串由 `osint_ai/ai/ai_output_validation.py` 的确定性语法 linter 把关：引号/括号配对、平台字段名白名单、scope 绑定、size≤100，已硬接入 `validate_strategy_object` 与 collect 的 `validate_strategy`，AI 漏引号/越界的 query 入队前必被拦下并触发兜底）。
 - 审核：`strategy_reviewer` skill。
 - 补充：`query_intelligence` 的 Category Feature Analyst，折入 `retrieve_strategy_hints` 记忆特征与 base 策略特征。
 
-流程：
+流程（每个 AI 生成步骤后调对应确定性校验工具自检，返回 `valid=false` 就按 `errors` 修正重生成，反复不过才走兜底）：
 
-- 流 1（无策略）：`target_intelligence` -> `retrieve_strategy_hints` -> `query_intelligence`(base 为空) -> `query_generation` -> `strategy_reviewer` -> `validate_strategy_object` -> `save_strategy_object` -> `run_collect`。
-- 流 2（有记忆策略）：`target_intelligence` -> `build_strategy_from_memory`(得 base) -> `query_intelligence`(mode=optimize, base=记忆策略) -> `query_generation` -> `strategy_reviewer` -> `validate_strategy_object` -> `save_strategy_object` -> `run_collect`。
+- 流 1（无策略）：`target_intelligence` -> `validate_target_profile` -> `retrieve_strategy_hints` -> `query_intelligence`(base 为空) -> `validate_query_intents` -> `query_generation` -> `strategy_reviewer` -> `validate_strategy_object`(含确定性 query 语法 linter) -> `save_strategy_object` -> `run_collect`。
+- 流 2（有记忆策略）：`target_intelligence` -> `validate_target_profile` -> `build_strategy_from_memory`(得 base) -> `query_intelligence`(mode=optimize, base=记忆策略) -> `validate_query_intents` -> `query_generation` -> `strategy_reviewer` -> `validate_strategy_object`(含确定性 query 语法 linter) -> `save_strategy_object` -> `run_collect`。
+
+AI 输出确定性校验工具（统一返回 `{valid, errors}`，纯结构/语法/范围校验，不判断语义对错）：`validate_target_profile`、`validate_query_intents`（strategy-agent）、`validate_learning_profile`（learning-agent）、`validate_alias_map`（memory-agent）；query 任务校验已硬接入 `validate_strategy_object`。
 
 兜底（专家组失败 / 输出非法 / 校验不过时回退，只告警不中断）：
 
@@ -326,7 +328,7 @@ output/strategy_agent/generated/
 term 去重两层：
 
 - 默认表层归一化：大小写、全半角、空白、技术字段版本尾巴等。
-- 可选 AI 语义合并：AI/skill 输出 `alias_map`，代码按阈值消费；代码本身不调用 LLM。
+- 可选 AI 语义合并：AI/skill 输出 `alias_map`，代码按阈值消费；代码本身不调用 LLM。入库前先调 `validate_alias_map` 自检（结构、`confidence∈[0,1]`、`canonical` 可为 null），`valid=false` 不要传入 `remember_lessons`。
 
 历史回填工具默认 dry-run：
 

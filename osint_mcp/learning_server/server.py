@@ -22,6 +22,11 @@ def build_learning_profile(ai_profile: dict[str, Any]) -> dict[str, Any]:
     return mcp_tools.build_learning_profile(ai_profile=ai_profile)
 
 
+@mcp.tool(description="确定性校验 learning_profile skill 输出（字段类型、max_learned_keywords∈[1,50]、禁止字段），返回 {valid, errors}，供 agent 输出后自检、不过则按 errors 重生成；不调用 LLM。指令示例：调用 validate_learning_profile，参数 {\"profile\": {\"high_value_keywords\": [\"统一身份认证\"], \"max_learned_keywords\": 20}}。")
+def validate_learning_profile(profile: dict[str, Any]) -> dict[str, Any]:
+    return mcp_tools.validate_learning_profile_object(profile=profile)
+
+
 @mcp.tool(description="从 dev/full collect JSON 文件学习 FOFA/Quake 策略效果和已验证资产关键词，输出 lessons，但不写入记忆库。指令示例：调用 learn_from_collect_json，参数 {\"target\": \"example.edu.cn\", \"target_type\": \"education\", \"collect_result_path\": \"output/collect_agent/dev_results/example.json\", \"learning_config\": {\"keyword_candidates\": [\"统一身份认证\", \"图书馆\"], \"pattern_markers\": [\"domain\"]}}。")
 def learn_from_collect_json(
     target: str,

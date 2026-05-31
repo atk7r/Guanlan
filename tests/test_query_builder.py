@@ -162,7 +162,7 @@ class BuildQueryErrorTests(unittest.TestCase):
             qb.build_query("fofa", {"nonexistent": "x"})
 
 
-@patch.dict("os.environ", {"ZEROZONE_KEY_ID": "", "HUNTER_API_KEY": ""})
+@patch.dict("os.environ", {"ZEROZONE_KEY_ID": "", "QIANXIN_HUNTER_API_KEY": ""})
 class ExpandIntentTests(unittest.TestCase):
     def test_default_collectors_are_fofa_and_quake_without_key(self) -> None:
         tasks = qb.expand_intent({"filters": {"domain": "a.com"}})
@@ -173,12 +173,12 @@ class ExpandIntentTests(unittest.TestCase):
         tasks = qb.expand_intent({"filters": {"domain": "a.com"}})
         self.assertEqual([t["collector"] for t in tasks], ["fofa", "quake", "zerozone"])
 
-    @patch.dict("os.environ", {"HUNTER_API_KEY": "demo-key"})
+    @patch.dict("os.environ", {"QIANXIN_HUNTER_API_KEY": "demo-key"})
     def test_default_includes_hunter_when_key_configured(self) -> None:
         tasks = qb.expand_intent({"filters": {"domain": "a.com"}})
         self.assertEqual([t["collector"] for t in tasks], ["fofa", "quake", "hunter"])
 
-    @patch.dict("os.environ", {"ZEROZONE_KEY_ID": "demo-zone", "HUNTER_API_KEY": "demo-hunter"})
+    @patch.dict("os.environ", {"ZEROZONE_KEY_ID": "demo-zone", "QIANXIN_HUNTER_API_KEY": "demo-hunter"})
     def test_default_includes_zerozone_and_hunter_when_both_keys_configured(self) -> None:
         tasks = qb.expand_intent({"filters": {"domain": "a.com"}})
         self.assertEqual([t["collector"] for t in tasks], ["fofa", "quake", "zerozone", "hunter"])

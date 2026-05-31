@@ -17,12 +17,19 @@ from agents.strategy_memory_agent.feature_store import (
 )
 from agents.strategy_memory_agent.schemas import LessonRecord
 from agents.strategy_memory_agent.taxonomy import normalize_target_category
+from osint_ai.ai.ai_output_validation import validate_alias_map
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 MEMORY_DIR = PROJECT_ROOT / "output" / "strategy_memory_agent"
 FEATURE_DIR = MEMORY_DIR / "strategy_features"
 CONFIG_PATH = PROJECT_ROOT / "apps" / "config" / "config.ini"
+
+
+def validate_alias_map_object(alias_map: dict[str, Any]) -> dict[str, Any]:
+    """确定性校验 term_canonicalizer skill 输出的 alias_map，供 agent 自检。"""
+    errors = validate_alias_map(alias_map)
+    return {"valid": not errors, "errors": errors}
 
 
 def _config() -> configparser.ConfigParser:

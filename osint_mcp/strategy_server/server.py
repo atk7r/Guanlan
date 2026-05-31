@@ -87,6 +87,16 @@ def validate_strategy_file(path: str) -> dict[str, Any]:
     return mcp_tools.validate_strategy_file(path=path)
 
 
+@mcp.tool(description="确定性校验 target_intelligence 输出的 target_profile（结构/类型、confidence∈[0,1]、禁止字段），返回 {valid, errors}，供 agent 输出后自检、不过则按 errors 重生成；不调用 LLM、不执行采集。指令示例：调用 validate_target_profile，参数 {\"profile\": {\"target_name\": \"example.edu.cn\", \"target_type\": \"university\", \"confidence\": 0.8}}。")
+def validate_target_profile(profile: dict[str, Any]) -> dict[str, Any]:
+    return mcp_tools.validate_target_profile_object(profile=profile)
+
+
+@mcp.tool(description="确定性校验 query_intelligence 输出的 query_intents（每 intent 必含非空 scope、score 6 维∈[0,1]、platform_mapping 为数组），返回 {valid, errors}，供 agent 输出后自检、不过则按 errors 重生成；不调用 LLM、不执行采集。指令示例：调用 validate_query_intents，参数 {\"query_intents\": {\"query_intents\": [{\"intent\": \"domain_discovery\", \"scope\": {\"domain\": \"example.edu.cn\"}}]}}。")
+def validate_query_intents(query_intents: dict[str, Any]) -> dict[str, Any]:
+    return mcp_tools.validate_query_intents_object(query_intents=query_intents)
+
+
 @mcp.tool(description="保存 strategy 对象到 output/strategy_agent/generated 目录，供 collect-agent 后续按 strategy_path 使用；不执行采集。指令示例：调用 save_strategy_object，参数 {\"strategy\": {\"target\": \"example.com\", \"tasks\": []}, \"output_path\": \"output/strategy_agent/generated/example.memory_updated.json\"}。")
 def save_strategy_object(strategy: dict[str, Any], output_path: str | None = None) -> dict[str, Any]:
     return mcp_tools.save_strategy_object(strategy=strategy, output_path=output_path)

@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from osint_ai.ai.ai_output_validation import validate_query_tasks
 from osint_ai.schemas import FORBIDDEN_TASK_FIELDS, validate_tasks
 
 
@@ -62,9 +63,14 @@ def sanitize_tasks(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def validate_strategy_tasks(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """清洗并调用 schemas.validate_tasks，保证不绕过统一校验。"""
+    """清洗并调用 schemas.validate_tasks，保证不绕过统一校验。
+
+    在结构校验之上追加 query 字符串的确定性语法校验（引号/括号配对、平台字段名
+    白名单、scope 绑定、size 上限），让 AI 漏引号或越界的 query 在入队前必被拦下。
+    """
     safe_tasks = sanitize_tasks(tasks)
     errors = validate_tasks(safe_tasks)
+    errors.extend(validate_query_tasks(safe_tasks))
     if errors:
         raise ValueError("; ".join(errors))
     return safe_tasks

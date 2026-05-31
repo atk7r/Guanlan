@@ -3,13 +3,24 @@
 from __future__ import annotations
 
 import configparser
+import logging
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
 
+logger = logging.getLogger(__name__)
+
 VALID_MODES = {"full", "dev"}
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG_PATH = PROJECT_ROOT / "apps" / "config" / "config.ini"
+
+# Hunter 代理连接信息优先从环境变量读取，避免把代理地址 / 账号 / 密码明文写进
+# 仓库内的 config.ini。config.ini 仅保留 enabled / scheme，并作为旧配置的兼容兜底。
+HUNTER_PROXY_HOST_ENV = ("HUNTER_PROXY_HOST",)
+HUNTER_PROXY_PORT_ENV = ("HUNTER_PROXY_PORT",)
+HUNTER_PROXY_USERNAME_ENV = ("HUNTER_PROXY_USERNAME", "HUNTER_PROXY_USER")
+HUNTER_PROXY_PASSWORD_ENV = ("HUNTER_PROXY_PASSWORD", "HUNTER_PROXY_PASS")
 
 
 @dataclass(frozen=True)
@@ -90,21 +101,56 @@ def load_hunter_proxy_config(config_path: str | Path = DEFAULT_CONFIG_PATH) -> S
 
     The proxy module is collector-agnostic, but this config gate is currently
     only consumed by the Hunter collector.
+
+    代理地址 / 端口 / 账号 / 密码优先从环境变量读取（见 HUNTER_PROXY_* 常量），
+    避免敏感信息进入仓库内的 config.ini；config.ini 中的同名字段仅作兼容兜底。
     """
     parser = _read_parser(config_path)
     section = "proxy.hunter"
-    if not parser.has_section(section):
+    has_section = parser.has_section(section)
+    enabled = parser.getboolean(section, "enabled", fallback=False) if has_section else False
+    if not enabled:
         return Socks5ProxyConfig(enabled=False)
+
+    host = _env_first(HUNTER_PROXY_HOST_ENV)
+    if not host and has_section:
+        host = parser.get(section, "host", fallback="").strip()
+    if not host:
+        # enabled=true 但拿不到代理地址：直连而不是卡在无效代理上，仅告警提示配置环境变量。
+        logger.warning("Hunter 代理已启用但未提供 HUNTER_PROXY_HOST，已回退为直连")
+        return Socks5ProxyConfig(enabled=False)
+
     config = Socks5ProxyConfig(
-        enabled=parser.getboolean(section, "enabled", fallback=False),
-        scheme=parser.get(section, "scheme", fallback="socks5"),
-        host=parser.get(section, "host", fallback="127.0.0.1"),
-        port=parser.getint(section, "port", fallback=1080),
-        username=parser.get(section, "username", fallback=""),
-        password=parser.get(section, "password", fallback=""),
+        enabled=True,
+        scheme=parser.get(section, "scheme", fallback="socks5") if has_section else "socks5",
+        host=host,
+        port=_resolve_proxy_port(parser, section, has_section),
+        username=_env_first(HUNTER_PROXY_USERNAME_ENV) or (parser.get(section, "username", fallback="") if has_section else ""),
+        password=_env_first(HUNTER_PROXY_PASSWORD_ENV) or (parser.get(section, "password", fallback="") if has_section else ""),
     )
     _validate_proxy_config(config)
     return config
+
+
+def _env_first(names: tuple[str, ...]) -> str:
+    """返回第一个非空环境变量值（去除首尾空白），都没有则返回空串。"""
+    for name in names:
+        value = os.getenv(name)
+        if value and value.strip():
+            return value.strip()
+    return ""
+
+
+def _resolve_proxy_port(parser: configparser.ConfigParser, section: str, has_section: bool) -> int:
+    env_value = _env_first(HUNTER_PROXY_PORT_ENV)
+    if env_value:
+        try:
+            return int(env_value)
+        except ValueError as exc:
+            raise ValueError("HUNTER_PROXY_PORT must be an integer") from exc
+    if has_section:
+        return parser.getint(section, "port", fallback=1080)
+    return 1080
 
 
 def load_mode_config(mode: str, config_path: str | Path = DEFAULT_CONFIG_PATH) -> CollectModeConfig:

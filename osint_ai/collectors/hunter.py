@@ -1,9 +1,8 @@
-"""奇安信鹰图 / Hunter asset search collector.
+"""奇安信鹰图 Hunter asset search collector.
 
-奇安信鹰图 Hunter Search API uses GET https://api.hunter.how/search. The
-query parameter is Base64 URL encoded and the API key is passed as the
-`api-key` query parameter. Optional SOCKS5 proxying is scoped to this
-collector only.
+奇安信鹰图开放接口为 GET https://hunter.qianxin.com/openApi/search。查询语句
+通过 `search` 参数以 URL 安全 Base64 编码传入，API key 通过 `api-key` 查询参数
+传入。可选的 SOCKS5 代理只作用于本采集器。
 """
 
 from __future__ import annotations
@@ -24,9 +23,10 @@ from osint_ai.text_utils import clean_text, clean_value
 
 
 logger = logging.getLogger(__name__)
-HUNTER_API = "https://api.hunter.how/search"
-HUNTER_FIELDS = "ip,port,domain,protocol,transport_protocol,web_title,country,province,city,url,asn,as_org,as_name,status_code,cert,os,header,header_server,banner,product,updated_at"
-HUNTER_KEY_ENV_NAMES = ("HUNTER_API_KEY", "QAX_HUNTER_API_KEY", "HUNTER_KEY", "HUNTER_TOKEN")
+HUNTER_API = "https://hunter.qianxin.com/openApi/search"
+# 奇安信鹰图 openApi 返回固定字段，无 fields 请求参数；is_web=3 表示 web + 非 web 全部资产。
+HUNTER_IS_WEB = 3
+HUNTER_KEY_ENV_NAMES = ("QIANXIN_HUNTER_API_KEY", "QAX_HUNTER_API_KEY", "QIANXIN_HUNTER_KEY")
 HUNTER_KEY_HINT = " / ".join(HUNTER_KEY_ENV_NAMES)
 
 
@@ -39,15 +39,15 @@ def _hunter_api_key_from_env() -> str | None:
 
 
 def is_hunter_configured() -> bool:
-    """Return whether the local 奇安信鹰图 / Hunter API credential is available."""
+    """Return whether the local 奇安信鹰图 Hunter API credential is available."""
     return _hunter_api_key_from_env() is not None
 
 
 def get_hunter_api_key() -> str:
-    """Read the 奇安信鹰图 / Hunter API key from the environment."""
+    """Read the 奇安信鹰图 Hunter API key from the environment."""
     key = _hunter_api_key_from_env()
     if not key:
-        raise RuntimeError(f"奇安信鹰图 / Hunter 未配置 {HUNTER_KEY_HINT}")
+        raise RuntimeError(f"奇安信鹰图 Hunter 未配置 {HUNTER_KEY_HINT}")
     return key
 
 
@@ -59,17 +59,17 @@ def hunter_search(
     end_time: str | None = None,
     settings: Settings | None = None,
 ) -> List[Asset]:
-    """Run a synchronous 奇安信鹰图 / Hunter API query and parse it into Asset objects."""
+    """Run a synchronous 奇安信鹰图 Hunter API query and parse it into Asset objects."""
     settings = settings or Settings.from_env()
     try:
         key = get_hunter_api_key()
     except RuntimeError:
-        logger.info("奇安信鹰图 / Hunter 未配置 %s，已跳过 Hunter 查询", HUNTER_KEY_HINT)
+        logger.info("奇安信鹰图 Hunter 未配置 %s，已跳过 Hunter 查询", HUNTER_KEY_HINT)
         return []
     try:
         import httpx
     except ImportError:
-        logger.warning("未安装 httpx，已跳过奇安信鹰图 / Hunter 查询")
+        logger.warning("未安装 httpx，已跳过奇安信鹰图 Hunter 查询")
         return []
 
     params = _params(query, key, size=size, page=page, start_time=start_time, end_time=end_time)
@@ -79,7 +79,7 @@ def hunter_search(
             response.raise_for_status()
             data = response.json()
     except Exception as exc:  # noqa: BLE001
-        logger.warning("奇安信鹰图 / Hunter 查询失败：%s", exc.__class__.__name__)
+        logger.warning("奇安信鹰图 Hunter 查询失败：%s", exc.__class__.__name__)
         return []
     return _parse_hunter_results(data, query=query)
 
@@ -95,17 +95,17 @@ async def async_hunter_search(
     retry: int | None = None,
     backoff: float | None = None,
 ) -> List[Asset]:
-    """Run an async 奇安信鹰图 / Hunter API query."""
+    """Run an async 奇安信鹰图 Hunter API query."""
     settings = settings or Settings.from_env()
     try:
         key = get_hunter_api_key()
     except RuntimeError:
-        logger.info("奇安信鹰图 / Hunter 未配置 %s，已跳过 Hunter 查询", HUNTER_KEY_HINT)
+        logger.info("奇安信鹰图 Hunter 未配置 %s，已跳过 Hunter 查询", HUNTER_KEY_HINT)
         return []
     try:
         import httpx
     except ImportError:
-        logger.warning("未安装 httpx，已跳过异步奇安信鹰图 / Hunter 查询")
+        logger.warning("未安装 httpx，已跳过异步奇安信鹰图 Hunter 查询")
         return []
 
     params = _params(query, key, size=size, page=page, start_time=start_time, end_time=end_time)
@@ -127,7 +127,7 @@ async def async_hunter_search(
             backoff if backoff is not None else settings.default_backoff,
         )
     except Exception as exc:  # noqa: BLE001
-        logger.warning("奇安信鹰图 / Hunter 查询失败：%s", exc.__class__.__name__)
+        logger.warning("奇安信鹰图 Hunter 查询失败：%s", exc.__class__.__name__)
         return []
     return _parse_hunter_results(data, query=query)
 
@@ -141,39 +141,51 @@ def _params(
     end_time: str | None,
 ) -> dict[str, Any]:
     start, end = _date_range(start_time, end_time)
-    return {
+    params: dict[str, Any] = {
         "api-key": key,
-        "query": base64.urlsafe_b64encode(query.encode("utf-8")).decode("ascii"),
+        "search": base64.urlsafe_b64encode(query.encode("utf-8")).decode("ascii"),
         "page": max(1, int(page or 1)),
         "page_size": _page_size(size),
-        "start_time": start,
-        "end_time": end,
-        "fields": HUNTER_FIELDS,
+        "is_web": HUNTER_IS_WEB,
     }
+    if start:
+        params["start_time"] = start
+    if end:
+        params["end_time"] = end
+    return params
 
 
 def _date_range(start_time: str | None, end_time: str | None) -> tuple[str, str]:
-    end = end_time or datetime.now(timezone.utc).date().isoformat()
-    start = start_time or (datetime.now(timezone.utc).date() - timedelta(days=365)).isoformat()
+    today = datetime.now(timezone.utc)
+    end = _normalize_time(end_time, end=True) if end_time else today.strftime("%Y-%m-%d 23:59:59")
+    start = _normalize_time(start_time) if start_time else (today - timedelta(days=365)).strftime("%Y-%m-%d 00:00:00")
     return start, end
+
+
+def _normalize_time(value: str, end: bool = False) -> str:
+    """奇安信鹰图要求 `YYYY-MM-DD HH:MM:SS`；仅传日期时补全时分秒。"""
+    value = value.strip()
+    if len(value) == 10:
+        return f"{value} {'23:59:59' if end else '00:00:00'}"
+    return value
 
 
 def _page_size(size: int) -> int:
     value = max(1, int(size or 10))
-    for allowed in (10, 20, 50, 100, 1000):
+    for allowed in (10, 20, 50, 100):
         if value <= allowed:
             return allowed
-    return 1000
+    return 100
 
 
 def _parse_hunter_results(data: Dict[str, Any], query: str) -> List[Asset]:
-    """Convert a 奇安信鹰图 / Hunter API response into Asset objects."""
+    """Convert a 奇安信鹰图 Hunter API response into Asset objects."""
     if data.get("code") not in (200, "200", 0, "0", None):
-        logger.warning("奇安信鹰图 / Hunter 查询返回错误响应")
+        logger.warning("奇安信鹰图 Hunter 查询返回错误响应")
         return []
     records = data.get("data") or []
     if isinstance(records, dict):
-        records = records.get("list") or records.get("items") or records.get("data") or []
+        records = records.get("arr") or records.get("list") or records.get("items") or []
 
     assets: List[Asset] = []
     for row in records:
@@ -236,28 +248,28 @@ def _asset_type(value: str) -> str:
 
 
 def _metadata(item: dict[str, Any]) -> dict[str, Any]:
-    product = item.get("product")
-    if isinstance(product, list):
-        product = [p for p in product if isinstance(p, dict)]
+    component = item.get("component")
+    if isinstance(component, list):
+        component = [c for c in component if isinstance(c, (dict, str))]
     return clean_value(
         {
             "title": clean_text(item.get("web_title")),
             "status_code": item.get("status_code"),
-            "server": item.get("header_server"),
             "ip": item.get("ip"),
             "port": item.get("port"),
+            "domain": item.get("domain"),
             "protocol": item.get("protocol"),
-            "transport_protocol": item.get("transport_protocol"),
+            "base_protocol": item.get("base_protocol"),
             "country": item.get("country"),
             "province": item.get("province"),
             "city": item.get("city"),
-            "asn": item.get("asn"),
+            "isp": item.get("isp"),
             "as_org": item.get("as_org"),
-            "as_name": item.get("as_name"),
             "os": item.get("os"),
-            "product": product,
+            "company": clean_text(item.get("company")),
+            "number": item.get("number"),
+            "component": component,
+            "is_risk": item.get("is_risk"),
             "updated_at": item.get("updated_at"),
-            "banner": item.get("banner"),
-            "cert": item.get("cert"),
         }
     )

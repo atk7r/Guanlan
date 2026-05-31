@@ -7,7 +7,9 @@ set with DNS, real_ip and alive_probe.
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 
 from osint_ai.collectors.alive_probe import alive_probe_with_failures, async_alive_probe_with_failures
@@ -24,6 +26,35 @@ def query_tasks_only(tasks: list[dict]) -> list[dict]:
     return [task for task in tasks if str(task.get("collector") or "").lower() in {"fofa", "quake", "zerozone", "hunter"}]
 
 
+def _verify_one_host(host: str, settings: Settings) -> tuple[bool, list[Asset], list[Asset]]:
+    """验证单个 host：先做一次 DNS 解析，再把结果复用给 real_ip，避免重复解析。
+
+    返回 (是否为 IP, dns 资产, real_ip 资产)。IP host 与原逻辑一致，不单独计 dns，
+    也不预解析（让 analyze_real_ip 内部按需处理）。
+    """
+    if _is_ip(host):
+        return True, [], analyze_real_ip(host, timeout=settings.timeout)
+    dns_assets = dns_lookup(host, timeout=settings.timeout)
+    real_ip_assets = analyze_real_ip(host, timeout=settings.timeout, precomputed_dns=dns_assets)
+    return False, dns_assets, real_ip_assets
+
+
+def _accumulate_host_results(
+    host_results: list[tuple[bool, list[Asset], list[Asset]]],
+    verification_assets: list[Asset],
+    summary: dict[str, int],
+) -> None:
+    """按 hosts 原始顺序聚合并发结果，保证 summary 与资产顺序确定。"""
+    for is_ip, dns_assets, real_ip_assets in host_results:
+        if not is_ip:
+            summary["dns_targets"] += 1
+            summary["dns_assets"] += len(dns_assets)
+            verification_assets.extend(dns_assets)
+        summary["real_ip_targets"] += 1
+        summary["real_ip_assets"] += len(real_ip_assets)
+        verification_assets.extend(real_ip_assets)
+
+
 def verify_assets_sync(assets: list[Asset], settings: Settings) -> tuple[list[Asset], dict[str, int]]:
     hosts = _unique_hosts(assets)
     probe_targets = _unique_probe_targets(assets)
@@ -37,16 +68,11 @@ def verify_assets_sync(assets: list[Asset], settings: Settings) -> tuple[list[As
         "real_ip_assets": 0,
         "alive_probe_assets": 0,
     }
-    for host in hosts:
-        if not _is_ip(host):
-            summary["dns_targets"] += 1
-            dns_assets = dns_lookup(host, timeout=settings.timeout)
-            summary["dns_assets"] += len(dns_assets)
-            verification_assets.extend(dns_assets)
-        summary["real_ip_targets"] += 1
-        real_ip_assets = analyze_real_ip(host, timeout=settings.timeout)
-        summary["real_ip_assets"] += len(real_ip_assets)
-        verification_assets.extend(real_ip_assets)
+    if hosts:
+        workers = max(1, min(settings.probe_workers, len(hosts)))
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            host_results = list(executor.map(lambda host: _verify_one_host(host, settings), hosts))
+        _accumulate_host_results(host_results, verification_assets, summary)
     if probe_targets:
         alive_assets, probe_failures = alive_probe_with_failures(probe_targets, settings=settings)
     else:
@@ -72,16 +98,11 @@ async def verify_assets_async(assets: list[Asset], settings: Settings) -> tuple[
         "real_ip_assets": 0,
         "alive_probe_assets": 0,
     }
-    for host in hosts:
-        if not _is_ip(host):
-            summary["dns_targets"] += 1
-            dns_assets = dns_lookup(host, timeout=settings.timeout)
-            summary["dns_assets"] += len(dns_assets)
-            verification_assets.extend(dns_assets)
-        summary["real_ip_targets"] += 1
-        real_ip_assets = analyze_real_ip(host, timeout=settings.timeout)
-        summary["real_ip_assets"] += len(real_ip_assets)
-        verification_assets.extend(real_ip_assets)
+    if hosts:
+        host_results = await asyncio.gather(
+            *[asyncio.to_thread(_verify_one_host, host, settings) for host in hosts]
+        )
+        _accumulate_host_results(list(host_results), verification_assets, summary)
     if probe_targets:
         alive_assets, probe_failures = await async_alive_probe_with_failures(
             probe_targets,

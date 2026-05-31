@@ -97,6 +97,10 @@ The internal dialogue must not be printed. Final output must be exactly one JSON
 - Treat FOFA/Quake/0.zone/Hunter discoveries as candidates only. They require collect-agent DNS/real_ip/alive_probe before being called confirmed reachable assets.
 - Do not include exploit, POC, payload, shell, brute-force, bypass, credentials, request headers, cookies, tokens, or local environment data.
 
+## Self-check
+
+After producing the JSON, call the strategy-agent MCP tool `validate_query_intents` with `{"query_intents": <output>}`. If it returns `valid=false`, fix per `errors` (e.g. every intent must carry a non-empty target-bound `scope`, score dimensions must be in [0,1]) and regenerate before handing intents to `query_generation`.
+
 ## Platform Mapping Hints
 
 These are non-binding hints for the `platform_mapping` field only. Final query strings are produced by the `query_generation` Skill, not here.
