@@ -4,7 +4,7 @@
 
 Generate defensive asset-mapping query design from target information and the category strategy feature store.
 
-This Skill is operated by AI. It first decomposes target clues, then uses an internal expert review group to produce query intents and scoped platform mappings for FOFA/Quake. It must not execute collectors, read secrets, or call local tools.
+This Skill is operated by AI. It first decomposes target clues, then uses an internal expert review group to produce abstract `query_intents`. It is the strategy (intent) generator only; the downstream `query_generation` Skill turns intents into final FOFA/Quake/0.zone query strings. It must not execute collectors, read secrets, or call local tools.
 
 ## Internal Expert Review
 
@@ -13,8 +13,7 @@ Use an internal expert dialogue before producing the final JSON:
 - Target Clue Analyst: split input into domain, subdomain, organization, ICP, certificate, page, icon, IP/CIDR, technology stack, and system-name clues.
 - Category Feature Analyst: inspect supplied memory hints / strategy feature store and decide which target-category features should supplement this target.
 - Query Intent Designer: create abstract query intents before platform syntax.
-- FOFA Mapping Specialist: map safe intents to scoped FOFA query strings.
-- Quake Mapping Specialist: map safe intents to scoped Quake query strings.
+- Platform Compatibility Advisor: note which platforms can express each intent as a non-binding `platform_mapping` hint; do not produce final query strings.
 - Noise and Cost Reviewer: score relevance, false-positive risk, coverage, platform support, query cost, and verification value.
 
 The internal dialogue must not be printed. Final output must be exactly one JSON object.
@@ -25,9 +24,12 @@ The internal dialogue must not be printed. Final output must be exactly one JSON
 {
   "target_profile": {},
   "memory_hints": [],
+  "base_strategy": {},
   "mode": "design_only"
 }
 ```
+
+`base_strategy` is optional. Empty → generate from scratch (flow 1: 无策略). Non-empty → optimize on top of the supplied memory strategy (flow 2: 有策略), keeping its scoped queries as the baseline while rewriting, reweighting, deduplicating, and supplementing.
 
 ## Output Schema
 
@@ -64,10 +66,11 @@ The internal dialogue must not be printed. Final output must be exactly one JSON
       },
       "platform_mapping": []
     }
-  ],
-  "query_tasks": []
+  ]
 }
 ```
+
+`platform_mapping` is an optional non-binding hint. This Skill does not emit a `query_tasks` array; final executable queries are produced by the `query_generation` Skill.
 
 ## Query Intent Types
 
@@ -86,15 +89,17 @@ The internal dialogue must not be printed. Final output must be exactly one JSON
 - Use Chinese in `purpose` and explanatory fields.
 - Do not output Markdown or code fences.
 - Do not expose the internal expert dialogue.
-- First generate abstract `query_intents`, then map to platform queries.
-- `mode=design_only` may describe fields and intent design, but should not output directly executable unauthorized target queries.
-- `mode=executable_strategy` may output FOFA/Quake `query_tasks` only when the caller explicitly needs a project strategy.
-- Allowed query collectors: `fofa`, `quake`.
-- Every executable query must include explicit scope such as domain, root domain, IP, CIDR, organization, certificate subject, or equivalent target-bound scope.
-- Treat FOFA/Quake discoveries as candidates only. They require collect-agent DNS/real_ip/alive_probe before being called confirmed reachable assets.
+- Generate abstract `query_intents` only; do not emit `query_tasks` or final query strings (the `query_generation` Skill does that downstream).
+- `mode=design_only` / `executable_strategy`: generate intents from scratch (flow 1).
+- `mode=optimize` requires a non-empty `base_strategy`: optimize and supplement the baseline intents rather than regenerate from scratch (flow 2).
+- Allowed platforms for `platform_mapping` hints: `fofa`, `quake`, `zerozone`.
+- Every intent must include explicit scope such as domain, root domain, IP, CIDR, organization, certificate subject, or equivalent target-bound scope.
+- Treat FOFA/Quake/0.zone discoveries as candidates only. They require collect-agent DNS/real_ip/alive_probe before being called confirmed reachable assets.
 - Do not include exploit, POC, payload, shell, brute-force, bypass, credentials, request headers, cookies, tokens, or local environment data.
 
 ## Platform Mapping Hints
+
+These are non-binding hints for the `platform_mapping` field only. Final query strings are produced by the `query_generation` Skill, not here.
 
 - Domain clues: FOFA `domain="{target}"`, Quake `domain:"{target}"`.
 - Host/subdomain clues: FOFA `host="..."`, Quake `host:"..."`.

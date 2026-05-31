@@ -1,7 +1,8 @@
 """Translate abstract filter specs into collector-specific query strings.
 
 Add a new collector: implement _build_<name> and register it in _BUILDERS.
-Add a new filter key: add a branch in _fofa_field / _quake_field.
+Add a new filter key: add a branch in _fofa_field / _quake_field /
+_zerozone_field.
 """
 
 from __future__ import annotations
@@ -9,6 +10,20 @@ from __future__ import annotations
 from typing import Any
 
 _BUILDERS: dict[str, Any] = {}
+# 基础默认源：始终包含 FOFA / Quake。zerozone 由 default_intent_collectors()
+# 按环境是否配置 ZEROZONE_KEY_ID 动态追加，未配 key 时不进默认展开。
+DEFAULT_INTENT_COLLECTORS = ["fofa", "quake"]
+
+
+def default_intent_collectors() -> list[str]:
+    """默认展开使用的采集源：配置了 0.zone key 时追加 zerozone，否则只用 FOFA/Quake。"""
+    # 延迟 import 规避 collectors 包内的循环依赖。
+    from osint_ai.collectors.zerozone import is_zerozone_configured
+
+    collectors = list(DEFAULT_INTENT_COLLECTORS)
+    if is_zerozone_configured():
+        collectors.append("zerozone")
+    return collectors
 
 
 def register(name: str):
@@ -35,7 +50,7 @@ def build_query(collector: str, filters: dict[str, Any]) -> str:
 def expand_intent(intent: dict[str, Any], collectors: list[str] | None = None) -> list[dict[str, Any]]:
     """Expand one intent block into a list of per-collector task dicts."""
     if collectors is None:
-        collectors = supported_collectors()
+        collectors = default_intent_collectors()
     filters = intent.get("filters") or {}
     tasks: list[dict[str, Any]] = []
     for collector in collectors:
@@ -171,3 +186,60 @@ def _quake_field(key: str, value: Any) -> str:
     if key == "host":
         return f'host:"{value}"'
     raise ValueError(f"unsupported filter key for quake: {key!r}")
+
+
+# ---------------------------------------------------------------------------
+# 0.zone dialect
+# ---------------------------------------------------------------------------
+
+@register("zerozone")
+def _build_zerozone(filters: dict[str, Any]) -> str:
+    return "&&".join(_zerozone_field(k, v) for k, v in filters.items())
+
+
+def _zerozone_field(key: str, value: Any) -> str:
+    if key == "domain":
+        return str(value)
+    if key == "title":
+        if isinstance(value, list):
+            inner = "||".join(f"title=={v}" for v in value)
+            return f"({inner})"
+        return f"title=={value}"
+    if key == "title_any":
+        inner = "||".join(f"title=={v}" for v in value)
+        return f"({inner})"
+    if key == "port":
+        return f"port={value}"
+    if key == "protocol":
+        return f"service=={value}"
+    if key == "country":
+        return f"country=={value}"
+    if key == "cert":
+        return f"ssl_info.detail=={value}"
+    if key == "body":
+        return f"html_banner=={value}"
+    if key == "banner":
+        return f"banner=={value}"
+    if key == "ip":
+        return f"ip={value}"
+    if key == "server":
+        return f"server_name=={value}"
+    if key == "product":
+        return f"component=={value}"
+    if key == "app":
+        return f"app_name=={value}"
+    if key == "icon_hash":
+        return f"icon_md5_base64.md5=={value}"
+    if key == "path":
+        return f"url=={value}"
+    if key == "url":
+        return f"url=={value}"
+    if key == "header":
+        return f"res_header=={value}"
+    if key == "org":
+        return f"company=={value}"
+    if key == "icp":
+        return f"beian=={value}"
+    if key == "host":
+        return f"url=={value}"
+    raise ValueError(f"unsupported filter key for zerozone: {key!r}")

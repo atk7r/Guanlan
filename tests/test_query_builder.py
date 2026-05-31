@@ -8,6 +8,7 @@ lock the FOFA / Quake dialects and the intent-expansion contract.
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
 from osint_ai.collectors import query_builder as qb
 
@@ -113,6 +114,23 @@ class QuakeDialectTests(unittest.TestCase):
         self.assertEqual(query, 'domain:"a.com" AND (title:"登录")')
 
 
+class ZerozoneDialectTests(unittest.TestCase):
+    def test_domain_defaults_to_keyword_search(self) -> None:
+        self.assertEqual(qb.build_query("zerozone", {"domain": "a.com"}), "a.com")
+
+    def test_site_fields_use_zerozone_grammar(self) -> None:
+        self.assertEqual(
+            qb.build_query("zerozone", {"title": "Portal", "port": 443, "cert": "a.com"}),
+            "title==Portal&&port=443&&ssl_info.detail==a.com",
+        )
+
+    def test_title_any_or_group(self) -> None:
+        self.assertEqual(
+            qb.build_query("zerozone", {"title_any": ["Login", "SSO"]}),
+            "(title==Login||title==SSO)",
+        )
+
+
 class BuildQueryErrorTests(unittest.TestCase):
     def test_unknown_collector(self) -> None:
         with self.assertRaises(ValueError):
@@ -127,10 +145,16 @@ class BuildQueryErrorTests(unittest.TestCase):
             qb.build_query("fofa", {"nonexistent": "x"})
 
 
+@patch.dict("os.environ", {"ZEROZONE_KEY_ID": ""})
 class ExpandIntentTests(unittest.TestCase):
-    def test_default_collectors_are_fofa_and_quake(self) -> None:
+    def test_default_collectors_are_fofa_and_quake_without_key(self) -> None:
         tasks = qb.expand_intent({"filters": {"domain": "a.com"}})
         self.assertEqual([t["collector"] for t in tasks], ["fofa", "quake"])
+
+    @patch.dict("os.environ", {"ZEROZONE_KEY_ID": "demo-key"})
+    def test_default_includes_zerozone_when_key_configured(self) -> None:
+        tasks = qb.expand_intent({"filters": {"domain": "a.com"}})
+        self.assertEqual([t["collector"] for t in tasks], ["fofa", "quake", "zerozone"])
 
     def test_carries_size_priority_and_purpose(self) -> None:
         intent = {
@@ -154,6 +178,11 @@ class ExpandIntentTests(unittest.TestCase):
     def test_explicit_collector_subset(self) -> None:
         tasks = qb.expand_intent({"filters": {"domain": "a.com"}}, collectors=["fofa"])
         self.assertEqual([t["collector"] for t in tasks], ["fofa"])
+
+    def test_zerozone_can_be_requested_explicitly(self) -> None:
+        tasks = qb.expand_intent({"filters": {"domain": "a.com"}}, collectors=["zerozone"])
+        self.assertEqual(tasks[0]["collector"], "zerozone")
+        self.assertEqual(tasks[0]["query"], "a.com")
 
     def test_expand_intents_flattens_all(self) -> None:
         intents = [
@@ -181,6 +210,7 @@ class RegisterTests(unittest.TestCase):
         self.assertEqual(collectors, sorted(collectors))
         self.assertIn("fofa", collectors)
         self.assertIn("quake", collectors)
+        self.assertIn("zerozone", collectors)
 
 
 if __name__ == "__main__":

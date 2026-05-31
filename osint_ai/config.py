@@ -90,6 +90,7 @@ class Settings:
             rate_limits={
                 "quake": 1.0,
                 "fofa": 1.0,
+                "zerozone": 1.0,
                 "alive_probe": 0.1,
                 "dns": 0.0,
                 "real_ip": 0.0,
@@ -101,6 +102,7 @@ class Settings:
                 "document": 30,
                 "fofa": 2,
                 "quake": 2,
+                "zerozone": 2,
                 "real_ip": mode_config.probe_workers,
                 "ai_cleaner": 20,
             },

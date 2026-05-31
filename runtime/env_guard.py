@@ -39,6 +39,7 @@ def print_environment_summary(summary: dict[str, Any], detected: bool = False) -
     print(f"- output_writable：{summary.get('output_writable')}")
     print(f"- fofa_configured：{summary.get('fofa_configured')}")
     print(f"- quake_configured：{summary.get('quake_configured')}")
+    print(f"- zerozone_configured：{summary.get('zerozone_configured')}")
     print(f"- validation.status：{validation.get('status', '')}")
     for warning in validation.get("warnings", []):
         print(f"WARNING：{warning}")

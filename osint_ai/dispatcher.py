@@ -16,6 +16,7 @@ from osint_ai.collectors.dns import dns_lookup
 from osint_ai.collectors.fofa import async_fofa_search, fofa_search
 from osint_ai.collectors.quake import async_quake_search, quake_search
 from osint_ai.collectors.real_ip import analyze_real_ip, import_historical_dns
+from osint_ai.collectors.zerozone import async_zerozone_search, zerozone_search
 from osint_ai.config import Settings
 from osint_ai.rate_limiter import RateLimiter, retry_async
 from osint_ai.schemas import Asset, CollectionTask, dedupe_assets, source_confidence_for
@@ -59,6 +60,16 @@ def dispatch_task(
         if not task.query:
             return []
         assets = fofa_search(task.query, size=task.size, settings=settings)
+    elif task.collector == "zerozone":
+        if not task.query:
+            return []
+        assets = zerozone_search(
+            task.query,
+            query_type=str(task_data.get("query_type") or "site"),
+            size=task.size,
+            page=int(task_data.get("page") or task.start or 1),
+            settings=settings,
+        )
     elif task.collector == "dns":
         if not task.target:
             return []
@@ -115,6 +126,17 @@ async def async_dispatch_task(
         assets = await async_quake_search(task.query or "", size=task.size, start=task.start, settings=settings, timeout=settings.timeout, retry=retry, backoff=backoff)
     elif task.collector == "fofa":
         assets = await async_fofa_search(task.query or "", size=task.size, settings=settings, timeout=settings.timeout, retry=retry, backoff=backoff)
+    elif task.collector == "zerozone":
+        assets = await async_zerozone_search(
+            task.query or "",
+            query_type=str(task_data.get("query_type") or "site"),
+            size=task.size,
+            page=int(task_data.get("page") or task.start or 1),
+            settings=settings,
+            timeout=settings.timeout,
+            retry=retry,
+            backoff=backoff,
+        )
     elif task.collector == "dns":
         async def _dns() -> List[Asset]:
             return await asyncio.wait_for(asyncio.to_thread(dns_lookup, task.target or "", settings.timeout), timeout=settings.timeout)

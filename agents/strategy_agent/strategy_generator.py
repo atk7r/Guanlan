@@ -1,7 +1,8 @@
 """Standalone deterministic strategy generator.
 
 The strategy agent only generates mapping-platform query tasks. DNS, real_ip
-and alive_probe are performed by collect-agent after FOFA/Quake return assets.
+and alive_probe are performed by collect-agent after mapping-platform assets
+are returned.
 """
 
 from __future__ import annotations
@@ -9,15 +10,19 @@ from __future__ import annotations
 from typing import Dict, List
 
 from agents.strategy_agent.schemas import validate_tasks
+from osint_ai.collectors.query_builder import expand_intent
 
 
 def generate_tasks(target: str, size: int = 100) -> List[Dict[str, object]]:
-    """Generate baseline FOFA/Quake query tasks with deterministic rules."""
+    """Generate baseline mapping-platform query tasks with deterministic rules."""
     target = target.strip().lower().rstrip(".")
-    tasks: List[Dict[str, object]] = [
-        {"collector": "quake", "query": f'domain:"{target}"', "size": size, "priority": "high"},
-        {"collector": "fofa", "query": f'domain="{target}"', "size": size, "priority": "high"},
-    ]
+    tasks: List[Dict[str, object]] = expand_intent(
+        {
+            "filters": {"domain": target},
+            "size": size,
+            "priority": "high",
+        }
+    )
     errors = validate_tasks(tasks)
     if errors:
         raise ValueError("; ".join(errors))

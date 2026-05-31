@@ -28,8 +28,8 @@ FORBIDDEN_TASK_FIELDS = {
     "x-quake-token",
 }
 
-ALLOWED_COLLECTORS = {"quake", "fofa", "dns", "alive_probe", "real_ip"}
-HINT_COLLECTORS = {"quake", "fofa"}
+ALLOWED_COLLECTORS = {"quake", "fofa", "zerozone", "dns", "alive_probe", "real_ip"}
+HINT_COLLECTORS = {"quake", "fofa", "zerozone"}
 
 
 @dataclass
@@ -120,7 +120,7 @@ def _validate_task(task: Dict[str, Any]) -> None:
     collector = task.get("collector")
     if collector not in ALLOWED_COLLECTORS:
         raise ValueError(f"collector must be one of {sorted(ALLOWED_COLLECTORS)}")
-    if collector in {"quake", "fofa"} and not task.get("query"):
+    if collector in {"quake", "fofa", "zerozone"} and not task.get("query"):
         raise ValueError(f"{collector} task requires query")
     if collector in {"dns", "real_ip"} and not task.get("target"):
         raise ValueError(f"{collector} task requires target")

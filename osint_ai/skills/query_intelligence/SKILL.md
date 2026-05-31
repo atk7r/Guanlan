@@ -4,7 +4,7 @@
 
 Generate defensive asset-mapping query design from target information and the category strategy feature store.
 
-This Skill is operated by AI. It first decomposes target clues, then uses an internal expert review group to produce query intents and scoped platform mappings for FOFA/Quake. It must not execute collectors, read secrets, or call local tools.
+This Skill is operated by AI. It first decomposes target clues, then uses an internal expert review group to produce query intents and scoped platform mappings for FOFA/Quake/zerozone. It must not execute collectors, read secrets, or call local tools.
 
 ## Internal Expert Review
 
@@ -49,8 +49,8 @@ The internal dialogue must not be printed. Final output must be exactly one JSON
 - Do not expose the internal expert dialogue.
 - First generate abstract `query_intents`, then map to platform queries.
 - `mode=design_only` may describe fields and intent design, but should not output directly executable unauthorized target queries.
-- `mode=executable_strategy` may output FOFA/Quake `query_tasks` only when the caller explicitly needs a project strategy.
+- `mode=executable_strategy` may output FOFA/Quake/zerozone `query_tasks` only when the caller explicitly needs a project strategy.
 - Allowed query collectors: `fofa`, `quake`.
 - Every executable query must include explicit scope such as domain, root domain, IP, CIDR, organization, certificate subject, or equivalent target-bound scope.
-- Treat FOFA/Quake discoveries as candidates only. They require collect-agent DNS/real_ip/alive_probe before being called confirmed reachable assets.
+- Treat FOFA/Quake/zerozone discoveries as candidates only. They require collect-agent DNS/real_ip/alive_probe before being called confirmed reachable assets.
 - Do not include exploit, POC, payload, shell, brute-force, bypass, credentials, request headers, cookies, tokens, or local environment data.

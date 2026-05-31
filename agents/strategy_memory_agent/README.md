@@ -20,7 +20,7 @@ strategy_learning_agent 输出 lessons
   -> strategy_memory_agent.remember_lessons()
   -> 合并到 output/strategy_memory_agent/strategy_features/<category>-lessons.json
   -> strategy_memory_agent.retrieve_strategy_hints()
-  -> strategy_agent 使用 hints 加权和补充 query_intents / FOFA / Quake query
+  -> strategy_agent 使用 hints 加权和补充 query_intents / FOFA / Quake / zerozone query
 ```
 
 ## 本地存储

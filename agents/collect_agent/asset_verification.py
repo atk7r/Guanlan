@@ -1,6 +1,6 @@
 """Post-query verification for collected assets.
 
-Strategy templates only expand FOFA/Quake queries. After those mapping queries
+Strategy templates expand passive API queries. After those mapping queries
 return assets, collect workflows use this module to verify the resulting asset
 set with DNS, real_ip and alive_probe.
 """
@@ -21,7 +21,7 @@ VERIFY_COLLECTORS = {"dns", "real_ip", "alive_probe"}
 
 
 def query_tasks_only(tasks: list[dict]) -> list[dict]:
-    return [task for task in tasks if str(task.get("collector") or "").lower() in {"fofa", "quake"}]
+    return [task for task in tasks if str(task.get("collector") or "").lower() in {"fofa", "quake", "zerozone"}]
 
 
 def verify_assets_sync(assets: list[Asset], settings: Settings) -> tuple[list[Asset], dict[str, int]]:

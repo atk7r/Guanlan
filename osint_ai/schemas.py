@@ -42,6 +42,7 @@ SOURCE_CONFIDENCE: Dict[str, float] = {
     "cert": 0.75,
     "quake": 0.60,
     "fofa": 0.68,
+    "zerozone": 0.66,
     "github": 0.6,
     "unknown": 0.5,
 }
@@ -177,8 +178,9 @@ TASK_JSON_SCHEMA: Dict[str, Any] = {
     "type": "object",
     "required": ["collector"],
     "properties": {
-        "collector": {"type": "string", "enum": ["quake", "fofa", "dns", "alive_probe", "real_ip"]},
+        "collector": {"type": "string", "enum": ["quake", "fofa", "zerozone", "dns", "alive_probe", "real_ip"]},
         "query": {"type": "string"},
+        "query_type": {"type": "string"},
         "target": {"type": "string"},
         "targets": {"type": "array", "items": {"type": "string"}},
         "size": {"type": "integer", "minimum": 1, "maximum": 10000},
@@ -200,7 +202,7 @@ def validate_task_dict(data: Dict[str, Any]) -> List[str]:
     allowed = set(TASK_JSON_SCHEMA["properties"]["collector"]["enum"])
     if collector not in allowed:
         errors.append(f"collector must be one of {sorted(allowed)}")
-    if collector in {"quake", "fofa"} and not data.get("query"):
+    if collector in {"quake", "fofa", "zerozone"} and not data.get("query"):
         errors.append(f"{collector} task requires query")
     if collector in {"dns", "real_ip"} and not data.get("target"):
         errors.append(f"{collector} task requires target")

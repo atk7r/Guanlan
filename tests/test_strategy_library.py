@@ -8,10 +8,12 @@ pass strategy validation (collector / forbidden-field rules).
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
 from agents.strategy_agent import strategy_library as sl
 
 
+@patch.dict("os.environ", {"ZEROZONE_KEY_ID": ""})
 class RenderIntentsTests(unittest.TestCase):
     def test_intents_expand_to_fofa_and_quake_tasks(self) -> None:
         strategy = {
@@ -77,6 +79,7 @@ class RenderIntentsTests(unittest.TestCase):
             self.assertTrue(task["query"])
 
 
+@patch.dict("os.environ", {"ZEROZONE_KEY_ID": ""})
 class BackwardCompatTests(unittest.TestCase):
     def test_legacy_tasks_only_format_unchanged(self) -> None:
         strategy = {
@@ -103,6 +106,7 @@ class BackwardCompatTests(unittest.TestCase):
         self.assertIn('cert="a.com"', queries)
 
 
+@patch.dict("os.environ", {"ZEROZONE_KEY_ID": ""})
 class BaseTemplateTests(unittest.TestCase):
     CATEGORIES = ("generic", "education", "enterprise", "government", "healthcare", "research")
 
@@ -123,6 +127,7 @@ class BaseTemplateTests(unittest.TestCase):
         self.assertEqual(len(rendered["tasks"]), 6)  # 3 intents x (fofa, quake)
 
 
+@patch.dict("os.environ", {"ZEROZONE_KEY_ID": ""})
 class BuildTasksFromTemplateTests(unittest.TestCase):
     def test_resolves_category_by_target_type(self) -> None:
         tasks = sl.build_tasks_from_template("a.edu.cn", "education")
@@ -141,6 +146,13 @@ class BuildTasksFromTemplateTests(unittest.TestCase):
         tasks = sl.build_tasks_from_template("a.com", "enterprise")
         for task in tasks:
             self.assertIn(task["collector"], {"fofa", "quake"})
+
+    @patch.dict("os.environ", {"ZEROZONE_KEY_ID": "demo-key"})
+    def test_zerozone_included_when_key_configured(self) -> None:
+        # 配置了 0.zone key 时，模板兜底默认展开应追加 zerozone 任务
+        tasks = sl.build_tasks_from_template("a.edu.cn", "education")
+        collectors = {task["collector"] for task in tasks}
+        self.assertEqual(collectors, {"fofa", "quake", "zerozone"})
 
 
 if __name__ == "__main__":

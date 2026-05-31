@@ -48,6 +48,31 @@ auto_learn = false
 
 执行 MCP 时必须按“调用 -> 成功条件 -> 下一步”推进。不要在一个步骤里等待另一个 agent 的结果，不要读取完整大 JSON。
 
+### 2.0 自主运营主循环（架构 B，单目标）
+
+本节是自主运营的总入口，也是被启动 agent 的操作手册。给定一个 target，agent 按下面顺序自驱跑完，不需要用户逐步介入；每一步沿用 §2.4 防卡住规则与各节的成功/失败/兜底约定。
+
+1. 环境：`collect-agent.check_env`（见 §2.1 第 1 步）。失败即停、报告，不继续。
+2. 策略生成：按 §3.1 专家组两条流产出并保存 strategy（无历史记忆走流 1 从头生成；有记忆走流 2 在 base 上优化）。
+   - 成功 -> 得到 `strategy_path`。
+   - 失败 / `validate_strategy_object` 不过 -> 兜底（流 1 用 `build_strategy_from_template`，流 2 用 base），仍得到一份合法的 query-only strategy。
+3. 采集：`collect-agent.run_collect(target, strategy_path)`（见 §2.1 第 3 步起）。
+4. 摘要：`read_collect_json` 读 summary（§2.1 第 4–5 步），需要资产再分页。
+5. 报告（可选）：`report-agent.generate_report`（§2.1 第 6–7 步）。
+6. 学习（可选）：按 §2.3 单独运行 learning/memory，沉淀本轮经验供下一轮流 2 使用。
+
+要点：**AI 专家组生成策略是默认路径**；只有专家组不可用或失败才退静态模板。纯采集（跳过第 2 步策略生成）只在用户明确要求或仅做快速验证时使用。
+
+启动（headless 自主运营）：在项目根用 Claude Code headless 启动，自动加载本 CLAUDE.md 与根目录 `.mcp.json`（已注册 5 个 server）。
+
+```powershell
+claude -p "按 CLAUDE.md §2.0 自主运营主循环执行，target=pku.edu.cn，target_type=education" `
+  --permission-mode acceptEdits `
+  --allowedTools "mcp__collect-agent__*,mcp__strategy-agent__*,mcp__report-agent__*,mcp__strategy-learning-agent__*,mcp__strategy-memory-agent__*"
+```
+
+允许的工具限定为这 5 个 MCP server，禁止 shell / 破坏性操作；`ANTHROPIC` 凭证只在 Claude Code 运行时，不进 MCP 工具、不进对话、不写日志。
+
 ### 2.1 单目标采集
 
 第 1 步：环境检查
@@ -69,8 +94,8 @@ tool: validate_strategy
 input: {"strategy_path": "output/strategy_agent/generated/example.com.iterated.json"}
 ```
 
-成功条件：策略有效，且只包含 FOFA/Quake query。  
-跳过条件：用户未提供 `strategy_path` 时直接跳到第 3 步，让 collect workflow 按 `target_type` 读取 `strategies/<category>.json`。  
+成功条件：策略有效，且只包含 FOFA/Quake/zerozone query。  
+无 `strategy_path` 时（默认自主路径）：先按 §2.0 第 2 步 / §3.1 跑专家组生成并保存 strategy，拿到 `strategy_path` 后再回到第 3 步；专家组不可用或失败，才退回让 collect workflow 按 `target_type` 读 `strategies/<category>.json`。仅快速验证或用户明确要纯采集时，可直接跳到第 3 步用模板。  
 失败处理：停止采集，报告校验错误；不要手工修出 dns/real_ip/alive_probe 任务。
 
 第 3 步：执行采集
@@ -195,7 +220,7 @@ dry-run：
 
 策略侧三个独立 agent：
 
-- `strategy_agent`：生成 FOFA/Quake query。
+- `strategy_agent`：生成 FOFA/Quake/zerozone query。
 - `strategy_learning_agent`：从本轮采集结果学习 query 与特征效果。
 - `strategy_memory_agent`：按分类存取长期特征库。
 
@@ -204,6 +229,25 @@ dry-run：
 - `run_collect` 只采集，不自动读取 memory，不自动写入 lessons。
 - 需要使用历史经验时，先由 strategy agent 读取 memory 并生成迭代策略，再把策略传给 collect。
 - 需要入库本轮经验时，采集结束后单独运行 learning/memory workflow。
+
+### 3.1 策略生成专家组工作流（两条入口）
+
+策略由 AI skill 专家组（生成 / 审核 / 补充）生成，由 agent 编排现有 skill 与 MCP 工具完成，不新增代码、不触采集代码、不涉及任何密钥。详见 `agents/strategy_agent/README.md`。
+
+- 生成（意图）：`query_intelligence` skill 设计抽象 `query_intents`。
+- 生成（query）：`query_generation` skill 把 intents 翻成各平台 query 字符串，**query 全部由 AI 生成**（代码 `query_builder` 降级为失败兜底 + 语法 linter 白名单）。
+- 审核：`strategy_reviewer` skill。
+- 补充：`query_intelligence` 的 Category Feature Analyst，折入 `retrieve_strategy_hints` 记忆特征与 base 策略特征。
+
+流程：
+
+- 流 1（无策略）：`target_intelligence` -> `retrieve_strategy_hints` -> `query_intelligence`(base 为空) -> `query_generation` -> `strategy_reviewer` -> `validate_strategy_object` -> `save_strategy_object` -> `run_collect`。
+- 流 2（有记忆策略）：`target_intelligence` -> `build_strategy_from_memory`(得 base) -> `query_intelligence`(mode=optimize, base=记忆策略) -> `query_generation` -> `strategy_reviewer` -> `validate_strategy_object` -> `save_strategy_object` -> `run_collect`。
+
+兜底（专家组失败 / 输出非法 / 校验不过时回退，只告警不中断）：
+
+- 流 1 回退 `build_strategy_from_template`（最终保底 `generate_tasks`）。
+- 流 2 回退 `base_strategy`（记忆策略）本身。
 
 `strategies/` 是扁平结构，每个分类一个 JSON：
 

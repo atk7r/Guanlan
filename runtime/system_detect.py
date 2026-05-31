@@ -30,6 +30,7 @@ def detect_environment() -> dict[str, Any]:
         "output_writable": _path_writable(OUTPUT_DIR),
         "fofa_configured": bool(os.getenv("FOFA_EMAIL") and os.getenv("FOFA_KEY")),
         "quake_configured": bool(os.getenv("QUAKE_TOKEN")),
+        "zerozone_configured": bool(os.getenv("ZEROZONE_KEY_ID")),
     }
     summary["validation"] = validate_environment(summary)
     return summary

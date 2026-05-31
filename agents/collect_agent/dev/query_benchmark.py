@@ -6,18 +6,18 @@ from collections import defaultdict
 from typing import Any
 
 
-API_COLLECTORS = {"fofa", "quake"}
+API_COLLECTORS = {"fofa", "quake", "zerozone"}
 
 
 def select_dev_queries(tasks: list[dict[str, Any]], max_execute_tasks: int = 6) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """仅选择 priority=high 的 FOFA/Quake 小样本任务。"""
+    """仅选择 priority=high 的 FOFA/Quake/zerozone 小样本任务。"""
     selected: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
     counts: defaultdict[str, int] = defaultdict(int)
     for task in tasks:
         collector = str(task.get("collector") or "").lower()
         if collector not in API_COLLECTORS:
-            skipped.append({"collector": collector, "reason": "dev mode 仅执行 FOFA / Quake query benchmark"})
+            skipped.append({"collector": collector, "reason": "dev mode 仅执行 FOFA / Quake / zerozone query benchmark"})
             continue
         if task.get("priority", "medium") != "high":
             skipped.append({"collector": collector, "query": task.get("query"), "reason": "非 high priority，dev mode 跳过"})

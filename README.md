@@ -7,7 +7,7 @@
 ```text
 collect_server(MCP)
   -> workflow(dev/full)
-  -> collectors(fofa/quake + 后置 dns/real_ip/alive_probe)
+  -> collectors(fofa/quake/zerozone + 后置 dns/real_ip/alive_probe)
   -> semantic_cleaner
   -> report_writer
 ```
@@ -15,15 +15,27 @@ collect_server(MCP)
 策略侧独立链路：
 
 ```text
-strategy_agent 生成 query
+strategy_agent     AI 专家组生成策略与 query（见下）
 strategy_learning_agent 从采集结果学习特征
-strategy_memory_agent 按分类保存与读取特征库
+strategy_memory_agent   按分类保存与读取特征库
 ```
+
+策略由 AI skill 专家组生成（架构 B：agent 自主驱动，详见 `agents/strategy_agent/README.md`）：
+
+```text
+target_intelligence(画像) -> retrieve_hints(记忆)
+  -> query_intelligence(策略/query_intents)
+  -> query_generation(AI 按平台生成 query 字符串)
+  -> strategy_reviewer(审核) -> validate(兜底) -> save -> run_collect
+```
+
+- 流 1（无策略）从头生成；流 2（有记忆策略）在 base 上优化。
+- query 全部由 `query_generation` skill 生成；代码 `query_builder` 降为确定性兜底 + 静态模板展开器。
 
 ## 关键原则
 
 - 代码不直接调用 LLM；AI/skill 结果作为 JSON 参数传入。
-- 策略模板只包含 FOFA/Quake query，不包含 DNS、real_ip、alive_probe 任务。
+- 策略模板与确定性兜底策略共用默认源策略：未配置 `ZEROZONE_KEY_ID` 时展开 FOFA/Quake query，配置后展开 FOFA/Quake/zerozone query；模板不包含 DNS、real_ip、alive_probe 任务。
 - 资产“已确认可达”只能来自本轮 `alive_probe`。
 - 输出路径锚定项目根，不依赖当前工作目录。
 - 不读 `.env`，不输出完整 secret，不保存 body 全文。
@@ -70,6 +82,23 @@ auto_learn = false
 
 ```powershell
 .venv\Scripts\python.exe main.py --target example.com --strategy output/strategy_agent/generated/example.com.iterated.json
+```
+
+零零信安 0.zone API：
+
+- 凭证环境变量：`ZEROZONE_KEY_ID`
+- 查询接口：`POST https://0.zone/api/data/`
+- 默认资产查询类型：`query_type = "site"`，单页最多 `pagesize = 100`
+- 策略任务示例：
+
+```json
+{
+  "collector": "zerozone",
+  "query": "example.com",
+  "query_type": "site",
+  "size": 100,
+  "priority": "high"
+}
 ```
 
 读取采集摘要：
@@ -148,3 +177,10 @@ auto_learn = false
 .venv\Scripts\python.exe -m unittest discover -s tests -p "test_*.py"
 .venv\Scripts\python.exe -m compileall agents apps osint_ai osint_mcp runtime scripts tests main.py -q
 ```
+
+## ZeroZone default source policy
+
+- Intent templates and deterministic fallback strategies use the same default collector policy.
+- Without `ZEROZONE_KEY_ID`, default query expansion is `fofa + quake`.
+- With `ZEROZONE_KEY_ID` available in the running process environment, default query expansion is `fofa + quake + zerozone`.
+- Strategy files remain query-only: no `dns`, `real_ip`, or `alive_probe` tasks.
