@@ -4,12 +4,11 @@
 
 ## 状态
 
-- 日期：2026-06-03
-- 当前分支：`main`
-- 远端状态：`origin/main` 已更新到当前 `main`
-- 最新提交：以 `git log -1 --oneline` 为准
-- 功能分支：`feat/strategy-flatten-and-term-dedup` 与 `main` 指向同一提交
-- 当前基线：206 个单元测试通过，完整 `compileall agents apps osint_ai osint_mcp runtime scripts tests main.py` 通过（2026-06-03 本地验证）
+- 日期：2026-06-04
+- 当前分支：`feat/report-path-and-memory-refinements`
+- 远端状态：本地领先 `origin/main` 一个提交 `e13e4f4`，**尚未 push（待用户确认）**
+- 最新提交：以 `git log -1 --oneline` 为准（当前 `e13e4f4`，落地报告路径规范化 + 特征库去冗余/通用度分层 + 累积工作集）
+- 当前基线：215 个单元测试通过，完整 `compileall agents apps osint_ai osint_mcp runtime scripts tests main.py` 通过（2026-06-04 本地验证）
 - 文档状态：`CLAUDE.md`、`README.md`、`agents/strategy_agent/README.md`、本文件已同步零零信安 / Hunter / 动态默认源策略说明
 
 ## 架构方向
