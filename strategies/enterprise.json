@@ -30,5 +30,17 @@
         "title_any": ["管理", "Admin", "系统", "门户", "ERP", "CRM"]
       }
     }
+  ],
+  "zerozone_intents": [
+    {
+      "purpose": "0.zone 企业组织关联 / 攻击面线索召回",
+      "priority": "high",
+      "size": 100,
+      "filters": {
+        "domain": "{{root_domain}}",
+        "org": "{{target_name}}",
+        "title_any": ["登录", "Login", "SSO", "OA", "邮箱", "Mail", "VPN", "管理", "门户", "API"]
+      }
+    }
   ]
 }

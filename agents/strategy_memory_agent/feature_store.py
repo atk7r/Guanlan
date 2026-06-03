@@ -43,6 +43,41 @@ FIELD_ALIASES = {
     "favicon_hash": "icon_hash",
 }
 
+# 纯噪音单词：英文功能词 + 通用占位词。仅整词命中（小写）时丢弃，避免一次性
+# 停用词膨胀特征库；多词短语（如 "Welcome to ... College"）不受影响。领域词
+# （China/Education/Research 等）保守保留，不在此表。
+STOPWORDS = frozenset(
+    {
+        "the", "and", "for", "on", "to", "of", "in", "is", "are", "with",
+        "by", "or", "at", "as", "be", "an", "a", "from", "this", "that",
+        "welcome", "loading", "page", "untitled", "default", "none", "null",
+        "home", "index", "test", "http", "https", "html", "www", "error",
+    }
+)
+
+# store 顶层 lesson 溯源句去重池上限：lesson 文本不再逐 term 冗存。
+MAX_STORE_EXAMPLES = 50
+
+# 跨目标复现阈值：一个指纹在 >=2 个不同目标上出现过才算“通用”、可转正进主库。
+# 只在单个目标出现的专有名 / 一次性 hash 留在候选缓冲（不进默认视图、不进 hints）。
+MIN_RECURRENCE = 2
+
+# term 级保留每个特征贡献过的目标，用于算复现度；上限避免膨胀。
+MAX_TERM_TARGETS = 20
+
+# 强高价值入口关键词：命中即豁免复现要求（单目标也转正），聚焦认证/VPN/OA/邮件/
+# 管理端等真入口；刻意不含 “系统/管理/集团” 这类宽词，避免把 count==1 噪音放进主库。
+HIGH_VALUE_ENTRY_KEYWORDS = (
+    "vpn", "webvpn", "sso", "cas", "auth", "login", "portal", "oa",
+    "admin", "owa", "exchange", "mail", "邮件", "登录", "统一认证",
+    "身份认证", "统一身份认证",
+)
+
+
+def _is_high_value_term(term: str) -> bool:
+    text = str(term or "").lower()
+    return any(keyword in text for keyword in HIGH_VALUE_ENTRY_KEYWORDS)
+
 
 def empty_feature_store(target_category: str) -> dict[str, Any]:
     category = normalize_target_category(target_category=target_category)
@@ -54,6 +89,7 @@ def empty_feature_store(target_category: str) -> dict[str, Any]:
         "updated_at": now,
         "sample_runs": 0,
         "features": {field: {} for field in FEATURE_FIELDS},
+        "examples": [],
         "update_history": [],
     }
 
@@ -64,6 +100,7 @@ def normalize_feature_store(data: dict[str, Any] | None, target_category: str) -
         store.update({key: value for key, value in data.items() if key not in {"features", "update_history"}})
         features = data.get("features") if isinstance(data.get("features"), dict) else {}
         store["features"] = {field: dict(features.get(field) or {}) for field in FEATURE_FIELDS}
+        store["examples"] = [str(x) for x in (data.get("examples") or []) if str(x or "").strip()][-MAX_STORE_EXAMPLES:]
         store["update_history"] = list(data.get("update_history") or [])[-30:]
     store["target_category"] = normalize_target_category(target_category=store.get("target_category") or target_category)
     return store
@@ -83,11 +120,17 @@ def update_feature_store(
             for term, count in field_terms.items():
                 canonical, decision = term_resolver(field_name, term) if term_resolver else (term, {"by": "identity"})
                 feature = _feature_record(bucket.get(canonical), canonical, lesson)
-                _update_feature(feature, lesson, count)
+                _update_feature(feature, canonical, lesson, count)
                 if canonical != term:
-                    _record_alias(feature, term, decision)
+                    _record_alias(feature, canonical, term, decision)
                 bucket[canonical] = feature
                 changed += 1
+    examples = list(result.get("examples") or [])
+    for lesson in lessons:
+        text = str(lesson.lesson or "").strip()
+        if text and text not in examples:
+            examples.append(text)
+    result["examples"] = examples[-MAX_STORE_EXAMPLES:]
     now = utc_now_iso()
     result["updated_at"] = now
     result["sample_runs"] = int(result.get("sample_runs") or 0) + 1
@@ -111,7 +154,8 @@ def feature_store_to_hints(store: dict[str, Any], limit: int = 10) -> list[dict[
     for item in ranked:
         if len(_flatten_terms(selected)) >= max(1, min(int(limit), 50)):
             break
-        if item["status"] == "suppressed" or item["weight"] < 0.35:
+        # 只取“转正”的通用特征：跨目标复现达标或高价值入口；候选缓冲不进 hints。
+        if item["status"] != "active" or item["weight"] < 0.35:
             continue
         selected.setdefault(item["field"], []).append(item["value"])
     if not selected:
@@ -165,7 +209,6 @@ def _feature_record(existing: object, term: str, lesson: LessonRecord) -> dict[s
         return deepcopy(existing)
     now = utc_now_iso()
     return {
-        "value": term,
         "weight": 0.5,
         "confidence": 0.5,
         "hits": 0,
@@ -177,11 +220,11 @@ def _feature_record(existing: object, term: str, lesson: LessonRecord) -> dict[s
         "last_seen": now,
         "sources": [],
         "patterns": [],
-        "examples": [],
+        "targets": [],
     }
 
 
-def _update_feature(feature: dict[str, Any], lesson: LessonRecord, count: int) -> None:
+def _update_feature(feature: dict[str, Any], canonical: str, lesson: LessonRecord, count: int) -> None:
     effect_delta = {"positive": 0.10, "neutral": 0.02, "negative": -0.10}.get(lesson.effect, 0.0)
     confidence = max(0.0, min(1.0, float(lesson.confidence)))
     feature["hits"] = int(feature.get("hits") or 0) + count
@@ -194,26 +237,32 @@ def _update_feature(feature: dict[str, Any], lesson: LessonRecord, count: int) -
     old_confidence = float(feature.get("confidence") or 0.5)
     feature["confidence"] = round(max(old_confidence, confidence), 4)
     feature["last_seen"] = utc_now_iso()
-    feature["status"] = _status_for_feature(feature)
+    _append_unique(feature, "targets", lesson.target, limit=MAX_TERM_TARGETS)
+    feature["status"] = _status_for_feature(feature, canonical)
     _append_unique(feature, "sources", lesson.collector)
     _append_unique(feature, "patterns", lesson.pattern)
-    _append_unique(feature, "examples", lesson.lesson, limit=5)
 
 
-def _status_for_feature(feature: dict[str, Any]) -> str:
+def _status_for_feature(feature: dict[str, Any], term: str = "") -> str:
+    """可达性无关的“通用度”分层：
+
+    - suppressed：权重过低，噪音；
+    - active（进主库 / hints / 默认视图）：高价值入口，或跨 >=MIN_RECURRENCE 个目标复现的通用指纹；
+    - candidate（候选缓冲，不进默认视图 / hints）：尚未复现的单目标专有词，等后续复现转正或被清理。
+    """
     weight = float(feature.get("weight") or 0.0)
-    observations = int(feature.get("observations") or 0)
     if weight < 0.25:
         return "suppressed"
-    if weight >= 0.65 or observations >= 3:
+    target_count = len({str(t) for t in (feature.get("targets") or []) if str(t or "").strip()})
+    if _is_high_value_term(term) or target_count >= MIN_RECURRENCE:
         return "active"
     return "candidate"
 
 
-def _record_alias(feature: dict[str, Any], variant: str, decision: dict[str, Any]) -> None:
-    """Record that *variant* was merged into this canonical feature (auditable)."""
+def _record_alias(feature: dict[str, Any], canonical: str, variant: str, decision: dict[str, Any]) -> None:
+    """Record that *variant* was merged into *canonical* feature (auditable)."""
     text = str(variant or "").strip()
-    if not text or text == str(feature.get("value") or ""):
+    if not text or text == str(canonical or ""):
         return
     aliases = list(feature.get("aliases") or [])
     if text not in aliases:
@@ -352,6 +401,8 @@ def _normalize_field_name(field_name: str) -> str:
 def _clean_term(value: object) -> str:
     text = " ".join(str(value or "").replace("\r", " ").replace("\n", " ").split()).strip()
     if len(text) < 2 or len(text) > 80:
+        return ""
+    if text.lower() in STOPWORDS:
         return ""
     return text
 

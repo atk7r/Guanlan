@@ -10,23 +10,29 @@ from __future__ import annotations
 from typing import Any
 
 _BUILDERS: dict[str, Any] = {}
-# 基础默认源始终包含 FOFA / Quake；zerozone / hunter 由
-# default_intent_collectors() 按当前运行环境中是否配置对应 key 动态追加。
+# 基础测绘源始终包含 FOFA / Quake；Hunter 在策略装配阶段动态追加为补充源。
+# 0.zone 使用单独的组织关联 / 攻击面查询意图，不复用测绘意图。
 DEFAULT_INTENT_COLLECTORS = ["fofa", "quake"]
+ZEROZONE_HIGH_VALUE_KEYWORDS = ["登录", "Login", "SSO", "CAS", "VPN", "OA", "门户", "管理系统", "API"]
 
 
 def default_intent_collectors() -> list[str]:
-    """默认展开使用的采集源：按当前运行环境中的 key 动态追加可用平台。"""
-    # 延迟 import 规避 collectors 包内的循环依赖。
+    """Default parallel mapping sources: FOFA / Quake."""
+    return list(DEFAULT_INTENT_COLLECTORS)
+
+
+def hunter_intent_collectors() -> list[str]:
+    """Return Hunter only when its credential is available."""
     from osint_ai.collectors.hunter import is_hunter_configured
+
+    return ["hunter"] if is_hunter_configured() else []
+
+
+def zerozone_intent_collectors() -> list[str]:
+    """0.zone 只由组织关联 / 攻击面意图展开。"""
     from osint_ai.collectors.zerozone import is_zerozone_configured
 
-    collectors = list(DEFAULT_INTENT_COLLECTORS)
-    if is_zerozone_configured():
-        collectors.append("zerozone")
-    if is_hunter_configured():
-        collectors.append("hunter")
-    return collectors
+    return ["zerozone"] if is_zerozone_configured() else []
 
 
 def register(name: str):
@@ -75,6 +81,102 @@ def expand_intents(intents: list[dict[str, Any]], collectors: list[str] | None =
     for intent in intents:
         tasks.extend(expand_intent(intent, collectors))
     return tasks
+
+
+def expand_zerozone_org_intents(intents: list[dict[str, Any]], collectors: list[str] | None = None) -> list[dict[str, Any]]:
+    """Expand organization/attack-surface intents to 0.zone tasks only."""
+    if collectors is None:
+        collectors = zerozone_intent_collectors()
+    tasks: list[dict[str, Any]] = []
+    for intent in intents:
+        tasks.extend(_expand_zerozone_org_intent(intent, collectors))
+    return tasks
+
+
+def build_zerozone_org_tasks(
+    root_domain: str,
+    org_names: list[str] | None = None,
+    high_value_keywords: list[str] | None = None,
+    size: int = 100,
+    collectors: list[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Build 0.zone organization-association queries from target profile clues."""
+    if collectors is None:
+        collectors = zerozone_intent_collectors()
+    if "zerozone" not in collectors:
+        return []
+
+    domain = str(root_domain or "").strip().lower().rstrip(".")
+    names = _unique_text([*(org_names or [])])
+    keywords = _unique_text([*(high_value_keywords or []), *ZEROZONE_HIGH_VALUE_KEYWORDS])[:8]
+    queries: list[tuple[str, str, str]] = []
+    if domain:
+        queries.append((domain, "0.zone 根域名组织关联召回", "high"))
+        for keyword in keywords[:5]:
+            queries.append((f"{domain}&&title=={keyword}", f"0.zone 根域名+{keyword}入口召回", "high"))
+    for name in names[:5]:
+        queries.append((name, "0.zone 组织名称关联攻击面召回", "high"))
+        for keyword in keywords[:3]:
+            queries.append((f"{name}&&title=={keyword}", f"0.zone 组织名称+{keyword}入口召回", "medium"))
+
+    tasks: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for query, purpose, priority in queries:
+        if not query or query in seen:
+            continue
+        seen.add(query)
+        tasks.append(
+            {
+                "collector": "zerozone",
+                "query": query,
+                "query_type": "site",
+                "size": max(1, min(int(size or 100), 100)),
+                "priority": priority,
+                "purpose": purpose,
+                "source_role": "organization_attack_surface",
+            }
+        )
+    return tasks
+
+
+def _expand_zerozone_org_intent(intent: dict[str, Any], collectors: list[str]) -> list[dict[str, Any]]:
+    if "zerozone" not in collectors:
+        return []
+    filters = intent.get("filters") or {}
+    org_values = _coerce_list(filters.get("org") or filters.get("company") or filters.get("icp"))
+    keywords = _coerce_list(filters.get("title_any") or filters.get("title") or filters.get("high_value_keywords"))
+    tasks = build_zerozone_org_tasks(
+        root_domain=str(filters.get("domain") or filters.get("host") or ""),
+        org_names=[str(value) for value in org_values],
+        high_value_keywords=[str(value) for value in keywords],
+        size=int(intent.get("size", 100)),
+        collectors=collectors,
+    )
+    purpose = intent.get("purpose")
+    if purpose:
+        for task in tasks:
+            task["purpose"] = f"{purpose} / {task['purpose']}"
+    return tasks
+
+
+def _coerce_list(value: Any) -> list[Any]:
+    if value in (None, "", [], {}):
+        return []
+    if isinstance(value, list):
+        return value
+    return [value]
+
+
+def _unique_text(values: list[Any]) -> list[str]:
+    seen: set[str] = set()
+    result: list[str] = []
+    for value in values:
+        text = str(value or "").strip()
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        result.append(text)
+    return result
 
 
 # ---------------------------------------------------------------------------

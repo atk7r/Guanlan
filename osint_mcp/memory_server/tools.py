@@ -214,14 +214,42 @@ def hints_from_lesson_data(lessons: list[dict[str, Any]], limit: int = 10) -> di
     }
 
 
-def get_feature_store(target_type: str | None = None, target_category: str | None = None) -> dict[str, Any]:
+def get_feature_store(
+    target_type: str | None = None,
+    target_category: str | None = None,
+    include_candidates: bool = False,
+) -> dict[str, Any]:
+    """默认只返回“通用主库”（status==active 的特征）；候选缓冲 / 抑制项不进默认视图，
+    避免噪音撑爆 token。需要审计全量时传 include_candidates=True。"""
     category = normalize_target_category(target_type=target_type, target_category=target_category)
     store = _load_feature_store(category)
+    if not include_candidates:
+        store = _active_only_view(store)
     return {
         "target_category": category,
         "path": _feature_store_path(category).as_posix(),
+        "include_candidates": include_candidates,
         "store": store,
     }
+
+
+def _active_only_view(store: dict[str, Any]) -> dict[str, Any]:
+    from copy import deepcopy
+
+    view = deepcopy(store)
+    features = view.get("features") if isinstance(view.get("features"), dict) else {}
+    kept = 0
+    dropped = 0
+    for field_name, terms in list(features.items()):
+        if not isinstance(terms, dict):
+            continue
+        active = {k: v for k, v in terms.items() if isinstance(v, dict) and v.get("status") == "active"}
+        dropped += len(terms) - len(active)
+        kept += len(active)
+        features[field_name] = active
+    view["features"] = features
+    view["_view"] = {"filter": "active_only", "active_terms": kept, "hidden_terms": dropped}
+    return view
 
 
 def list_feature_stores() -> dict[str, Any]:

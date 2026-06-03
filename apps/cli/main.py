@@ -100,7 +100,7 @@ def main() -> int:
         report_paths = report_result.get("paths", {})
         print(f"collect_result 路径：{paths.get('collect_result')}")
         print(f"report.md 路径：{report_paths.get('report')}")
-        print(f"latest.md 路径：{report_paths.get('latest_md')}")
+        print(f"asset_map.html 路径：{report_paths.get('asset_map')}")
     else:
         print(f"dev_result 路径：{paths.get('dev_result')}")
     if auto_learn:

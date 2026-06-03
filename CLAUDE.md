@@ -20,7 +20,7 @@ collect_server(MCP)
   -> workflow(dev/full)
   -> collectors(fofa/quake/zerozone/hunter + 后置 dns/real_ip/alive_probe)
   -> semantic_cleaner(TLS/WAF/多源可信度评分)
-  -> report_writer(可信度分层报告)
+  -> report_writer(可信度分层报告 + 可选 AI 资产语义分类 / Mermaid 架构图)
 ```
 
 采集模式由 `apps/config/config.ini` 控制：
@@ -58,7 +58,7 @@ auto_learn = false
    - 失败 / `validate_strategy_object` 不过 -> 兜底（流 1 用 `build_strategy_from_template`，流 2 用 base），仍得到一份合法的 query-only strategy。
 3. 采集：`collect-agent.run_collect(target, strategy_path)`（见 §2.1 第 3 步起）。
 4. 摘要：`read_collect_json` 读 summary（§2.1 第 4–5 步），需要资产再分页。
-5. 报告（可选）：`report-agent.generate_report`（§2.1 第 6–7 步）。
+5. 报告：**默认必跑 AI 资产分类链路**——先走 `asset_classification` skill -> `report-agent.validate_asset_classification` -> `report-agent.save_asset_classification`，再带 `classification_path` 调用 `report-agent.generate_report`（§2.1 第 6–7 步）。只有用户明确说“不要分类 / 快速出报告”时，才允许跳过分类直接 `generate_report`。分类缺失、校验反复不过或读取失败时报告必须兜底不中断（但不得用“没说要分类”当作跳过分类的理由）。
 6. 学习（可选）：按 §2.3 单独运行 learning/memory，沉淀本轮经验供下一轮流 2 使用。
 
 要点：**AI 专家组生成策略是默认路径**；只有专家组不可用或失败才退静态模板。纯采集（跳过第 2 步策略生成）只在用户明确要求或仅做快速验证时使用。
@@ -144,14 +144,42 @@ input: {"path": "<collect_json_path>", "view": "assets", "offset": 0, "limit": 5
 
 第 6 步：需要报告时才生成报告
 
+第 6.0 步（默认执行）：AI 资产语义分类。生成报告默认就要先产出资产语义分类，让 `asset_map.html` / Mermaid 架构图带业务类目；只有用户明确要求“纯采集 / 不要分类 / 快速出报告”时才跳过本步。**不要因为用户只说“生成报告/HTML”就省掉分类直接 `generate_report`——那只会得到归属兜底分组，不是业务架构分类。**
+
+```text
+skill: agents/report_agent/skills/asset_classification
+input: collect JSON 的资产摘要（asset/asset_type/title/tags/source/confidence/tls/status），不要输入 body 全文、secret、cookie、token、headers。
+```
+
+成功后先自检：
+
+```text
+server: report-agent
+tool: validate_asset_classification
+input: {"classification": <asset_classification 输出 JSON>}
+```
+
+成功条件：返回 `{"valid": true, "errors": []}`。  
+失败处理：按 `errors` 让 skill 重生成；反复不过则跳过保存，交给报告代码的确定性兜底分类，不中断报告。
+
+自检通过后保存：
+
+```text
+server: report-agent
+tool: save_asset_classification
+input: {"target": "<target>", "classification": <asset_classification 输出 JSON>, "run_id": "<run_id 可选>"}
+```
+
+成功条件：返回 `path`，位于 `output/report_agent/<target>/classification.json`（覆盖写，不留历史）。
+
 ```text
 server: report-agent
 tool: generate_report
-input: {"input_path": "<collect_json_path>"}
+input: {"input_path": "<collect_json_path>", "classification_path": "<第 6.0 步保存的分类路径，默认必传；仅纯采集模式可省>"}
 ```
 
-成功条件：返回 report / summary 路径。  
-失败处理：只报告 report-agent 错误；不要重新采集。
+成功条件：返回 report / summary / asset_map 路径；`asset_map.html` 是单文件 HTML 资产测绘架构图，可直接离线打开。  
+失败处理：只报告 report-agent 错误；不要重新采集。分类缺失、读取失败或校验不过时只告警并兜底，不得阻断报告生成。
 
 第 7 步：读取报告
 
@@ -161,7 +189,7 @@ tool: read_report
 input: {"path": "<report_path>"}
 ```
 
-成功条件：返回报告正文或摘要。  
+成功条件：返回报告正文或摘要；`read_report` 也可读取 `asset_map.html`。  
 注意：report 只接收 collect JSON 路径，不接收已展开的 JSON 对象。
 
 ### 2.2 批量采集
@@ -212,7 +240,7 @@ dry-run：
 - 没有 `strategy_path` 就跳过 `validate_strategy`。
 - `run_collect` 成功后只使用返回的路径，不猜路径。
 - 大 JSON 只读 summary；资产用 `view="assets"` 分页。
-- report 只拿 collect JSON 路径，不拿完整 JSON 正文。
+- report 只拿 collect JSON 路径；默认还要带第 6.0 步产出的 `classification_path`（仅纯采集模式可省）。不要把完整 collect JSON 正文传给 report。
 - learning/memory 只在采集后单独执行，不阻塞采集和报告。
 - 后台任务刚完成时，不要并发读取同一个大 JSON。
 
@@ -244,7 +272,7 @@ dry-run：
 - 流 1（无策略）：`target_intelligence` -> `validate_target_profile` -> `retrieve_strategy_hints` -> `query_intelligence`(base 为空) -> `validate_query_intents` -> `query_generation` -> `strategy_reviewer` -> `validate_strategy_object`(含确定性 query 语法 linter) -> `save_strategy_object` -> `run_collect`。
 - 流 2（有记忆策略）：`target_intelligence` -> `validate_target_profile` -> `build_strategy_from_memory`(得 base) -> `query_intelligence`(mode=optimize, base=记忆策略) -> `validate_query_intents` -> `query_generation` -> `strategy_reviewer` -> `validate_strategy_object`(含确定性 query 语法 linter) -> `save_strategy_object` -> `run_collect`。
 
-AI 输出确定性校验工具（统一返回 `{valid, errors}`，纯结构/语法/范围校验，不判断语义对错）：`validate_target_profile`、`validate_query_intents`（strategy-agent）、`validate_learning_profile`（learning-agent）、`validate_alias_map`（memory-agent）；query 任务校验已硬接入 `validate_strategy_object`。
+AI 输出确定性校验工具（统一返回 `{valid, errors}`，纯结构/语法/范围校验，不判断语义对错）：`validate_target_profile`、`validate_query_intents`（strategy-agent）、`validate_learning_profile`（learning-agent）、`validate_alias_map`（memory-agent）、`validate_asset_classification`（report-agent）；query 任务校验已硬接入 `validate_strategy_object`。
 
 兜底（专家组失败 / 输出非法 / 校验不过时回退，只告警不中断）：
 
@@ -322,6 +350,19 @@ output/strategy_agent/generated/
 - SSO/VPN/Admin/API/登录等关键词只有在已确认可达后才能进入高价值入口判断。
 - WAF 403 不直接当噪声，通常留在待验证。
 - `tls_error = san_mismatch` 不作为高价值入口依据。
+
+AI 资产语义分类：
+
+- “已确认可达 / 待验证 / 低质量”是确定性可达性分层；“认证入口 / 教务 / 图书馆 / OA / VPN / 院系站群 / 第三方旁站 / 噪音”等是 AI 业务语义分类，两者正交。
+- 代码不直接调用 LLM；资产语义分类只能来自 `asset_classification` skill 输出 JSON，代码只做 `validate_asset_classification` 校验、规范化、渲染和兜底。
+- `asset_classification` 输入只能是资产摘要：`asset`、`asset_type`、`title`、`tags`、`source`、`confidence`、`tls`、`status`；禁止喂 body 全文、secret、cookie、token、headers。
+- 分类 JSON 保存到 `output/report_agent/<target>/classification.json` 后，通过 `generate_report(..., classification_path=...)` 消费。同一目标的报告产物（`report.md`、`asset_map.html`、`summary.json`、`classification.json`）统一收敛在 `output/report_agent/<target>/`，每次覆盖、不分 `reports/`、`latest/`、`run_id` 子层。
+- 分类缺失时保持旧报告形态；分类 JSON 无效、读取失败或反复校验不过时，报告用确定性弱分类兜底并继续生成。
+- 待验证资产表在有分类 JSON 或兜底分类时，应显示 AI/兜底语义原因；该原因来自 `assets[].reason`、类目、归属和置信度。
+- Markdown 报告内的架构图使用 Mermaid 纯文本代码块；组织节点在顶部，业务分类以 subgraph 分组，资产节点位于分类下方，第三方/旁站单独分组，并叠加可达性图标：✅已确认可达 / 🟡待验证 / ⛔低质量。
+- `generate_report` 同步生成 `asset_map.html` 单文件 HTML 资产测绘架构图：数据位于文件顶部 `const data`，渲染逻辑动态生成 DOM，不依赖外部框架、图片或联网；高价值清单由 `status==="high"` 自动筛出。
+- `asset_map.html` 的高价值清单必须先按归属分组：`本校/本单位资产` 与 `第三方/旁站·非本单位`；资产后括号内只写业务种类标签（如 `VPN`、`SSO`、`OA`、`邮件`、`真实IP`、`管理端口`），不要写 `本校资产`、`第三方旁站`、`非本校` 等归属词。归属由分组表达，种类由 `desc` 或模板兜底识别表达，并按种类排序。
+- 项目根 `asset-mapping-viz/` 是通用“网络资产测绘结果可视化” Skill：references 负责分类/状态/desc 规则，`assets/template.html` 负责离线 HTML 渲染，`examples/data.example.json` 作为数据规范样例。换目标时只生成新的 data JSON，不改模板逻辑。
 
 ## 6. 学习与语义去重
 

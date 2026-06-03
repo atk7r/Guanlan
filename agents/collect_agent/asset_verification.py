@@ -21,6 +21,17 @@ from osint_ai.schemas import Asset
 
 VERIFY_COLLECTORS = {"dns", "real_ip", "alive_probe"}
 
+_PROBE_EVIDENCE_FIELDS = (
+    "status_code",
+    "title",
+    "server",
+    "final_url",
+    "redirect_chain",
+    "favicon_hash",
+    "content_type",
+    "tls",
+)
+
 
 def query_tasks_only(tasks: list[dict]) -> list[dict]:
     return [task for task in tasks if str(task.get("collector") or "").lower() in {"fofa", "quake", "zerozone", "hunter"}]
@@ -78,8 +89,9 @@ def verify_assets_sync(assets: list[Asset], settings: Settings) -> tuple[list[As
     else:
         alive_assets, probe_failures = [], {}
     summary["alive_probe_assets"] = len(alive_assets)
-    verification_assets.extend(alive_assets)
     _mark_attempted(assets, hosts, probe_targets, probe_failures)
+    consumed = _enrich_origins_with_probes(assets, alive_assets)
+    verification_assets.extend(probe for probe in alive_assets if id(probe) not in consumed)
     summary["alive_probe_failures"] = len(probe_failures)
     summary["unreachable_reasons"] = _reason_breakdown(probe_failures)
     return verification_assets, summary
@@ -114,11 +126,89 @@ async def verify_assets_async(assets: list[Asset], settings: Settings) -> tuple[
     else:
         alive_assets, probe_failures = [], {}
     summary["alive_probe_assets"] = len(alive_assets)
-    verification_assets.extend(alive_assets)
     _mark_attempted(assets, hosts, probe_targets, probe_failures)
+    consumed = _enrich_origins_with_probes(assets, alive_assets)
+    verification_assets.extend(probe for probe in alive_assets if id(probe) not in consumed)
     summary["alive_probe_failures"] = len(probe_failures)
     summary["unreachable_reasons"] = _reason_breakdown(probe_failures)
     return verification_assets, summary
+
+
+def _status_int(value: object) -> int | None:
+    try:
+        return int(value) if value not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _probe_host(url: str) -> str:
+    return (urlparse(url).hostname or "").lower()
+
+
+def _best_probe_for_origin(targets: list[str], probe_results: dict[str, Asset]) -> Asset | None:
+    """从原始资产的探测目标里挑最佳成功结果：优先 2xx/3xx，其次有标题，再次 https。"""
+    candidates = [(target, probe_results[target]) for target in targets if target in probe_results]
+    if not candidates:
+        return None
+
+    def rank(item: tuple[str, Asset]) -> tuple[int, int, int]:
+        target, asset = item
+        metadata = asset.metadata or {}
+        status = _status_int(metadata.get("status_code"))
+        good_status = 1 if status is not None and 200 <= status < 400 else 0
+        has_title = 1 if str(metadata.get("title") or "").strip() else 0
+        https = 1 if target.startswith("https://") else 0
+        return good_status, has_title, https
+
+    candidates.sort(key=rank, reverse=True)
+    return candidates[0][1]
+
+
+def _merge_probe_evidence(asset: Asset, probe: Asset) -> None:
+    """把探测证据回填到原始资产，并把 alive_probe 计入来源。"""
+    asset.metadata = dict(asset.metadata or {})
+    probe_meta = probe.metadata or {}
+    for field in _PROBE_EVIDENCE_FIELDS:
+        value = probe_meta.get(field)
+        if value not in (None, "", [], {}):
+            asset.metadata[field] = value
+    if probe.tls_error is not None:
+        asset.tls_error = probe.tls_error
+        asset.metadata["tls_error"] = probe.tls_error
+    asset.raw = dict(asset.raw or {})
+    merged = asset.raw.setdefault("merged_sources", [])
+    if not any(isinstance(item, dict) and item.get("source") == "alive_probe" for item in merged):
+        merged.append({"source": "alive_probe", "raw": {"probe_asset": str(probe.asset)}})
+    status = _status_int(probe_meta.get("status_code"))
+    title = str(probe_meta.get("title") or "").strip()
+    if status is not None and 200 <= status < 400 and title:
+        asset.tags = [tag for tag in asset.tags if tag not in {"待验证", "噪音资产"}]
+
+
+def _enrich_origins_with_probes(assets: list[Asset], alive_assets: list[Asset]) -> set[int]:
+    """把 alive_probe 证据回填触发探测的原始资产；返回应丢弃的同主机探测资产 id 集合。"""
+    probe_results: dict[str, Asset] = {}
+    for probe in alive_assets:
+        origin = (probe.metadata or {}).get("probe_origin")
+        if origin:
+            probe_results[str(origin)] = probe
+    if not probe_results:
+        return set()
+
+    consumed: set[int] = set()
+    for asset in assets:
+        targets = _probe_targets_for_asset(asset)
+        matched = [probe_results[target] for target in targets if target in probe_results]
+        if not matched:
+            continue
+        best = _best_probe_for_origin(targets, probe_results)
+        if best is not None:
+            _merge_probe_evidence(asset, best)
+        origin_host = _host_for_asset(asset)
+        for probe in matched:
+            if _probe_host(str(probe.asset)) == origin_host:
+                consumed.add(id(probe))
+    return consumed
 
 
 def _unique_hosts(assets: list[Asset]) -> list[str]:

@@ -12,5 +12,17 @@
         "domain": "{{root_domain}}"
       }
     }
+  ],
+  "zerozone_intents": [
+    {
+      "purpose": "0.zone 组织关联 / 攻击面线索召回",
+      "priority": "high",
+      "size": 100,
+      "filters": {
+        "domain": "{{root_domain}}",
+        "org": "{{target_name}}",
+        "title_any": ["登录", "Login", "SSO", "VPN", "OA", "门户", "管理系统", "API"]
+      }
+    }
   ]
 }

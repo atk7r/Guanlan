@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Generate platform-specific FOFA / Quake / 0.zone / Hunter query strings from query intents and the authorized target scope. All queries are produced by AI using the full expressive power of each platform. This Skill is the authoritative query producer; the deterministic code `query_builder` is only a fallback and a field whitelist for syntax linting.
+Generate platform-specific FOFA / Quake / 0.zone / Hunter query strings from query intents and the authorized target scope. FOFA and Quake are the primary mapping sources; Hunter is a dynamic domestic mapping supplement when configured; 0.zone is an organization-association / attack-surface intelligence source and must receive its own query design instead of a mechanical FOFA/Quake translation. This Skill is the authoritative query producer; the deterministic code `query_builder` is only a fallback and a field whitelist for syntax linting.
 
 This Skill is operated by AI. It must not execute collectors, read secrets, or call local tools.
 
@@ -13,7 +13,7 @@ Use an internal expert dialogue before producing the final JSON:
 - Scope Guard: ensure every query is bound to the authorized target scope.
 - FOFA Syntax Specialist: write FOFA dialect with full syntax.
 - Quake Syntax Specialist: write Quake dialect with full syntax.
-- 0.zone Syntax Specialist: write 0.zone dialect with full syntax.
+- 0.zone Syntax Specialist: write organization-associated / attack-surface 0.zone queries using root domain, organization name, aliases, ICP/company fields, certificate details, and high-value system keywords.
 - Hunter Syntax Specialist: write 奇安信鹰图 Hunter (`hunter.qianxin.com`) dialect with full syntax.
 - Syntax Validator: check balanced quotes/parentheses, valid field names and operators per platform, and deduplicate.
 
@@ -30,7 +30,7 @@ The internal dialogue must not be printed. Final output must be exactly one JSON
 }
 ```
 
-`query_intents` come from the `query_intelligence` Skill (abstract intent + signals + platform_mapping hints). This Skill turns them into final, executable, scoped query strings per requested platform.
+`query_intents` come from the `query_intelligence` Skill (abstract intent + signals + platform_mapping hints). This Skill turns them into final, executable, scoped query strings per requested platform. Do not force all platforms to share the same query shape: FOFA/Quake/Hunter map asset-search intents; 0.zone maps organization-association and attack-surface clue intents.
 
 ## Output Schema
 
@@ -54,7 +54,9 @@ The internal dialogue must not be printed. Final output must be exactly one JSON
 
 - Output JSON only. Do not output Markdown or code fences.
 - Allowed collectors: `fofa`, `quake`, `zerozone`, `hunter`.
+- Preferred execution shape: run 0.zone / FOFA / Quake as independent first-pass sources, merge and deduplicate their candidate assets, then run Hunter when configured as a domestic supplement.
 - Every query MUST include explicit target-bound scope (domain / root domain / ip / cidr / organization / certificate subject). Reject any unscoped query.
+- 0.zone queries should emphasize organization association: root domain, organization official name, aliases, ICP/company/beian clues, certificate subject/SAN clues, email domain, and high-value entry keywords. Bare root-domain or organization-name 0.zone queries are acceptable when they are the target-bound scope.
 - Use the full expressive power of each platform, but keep every query scoped, safe, and de-duplicated.
 - Do not include `dns`, `real_ip`, or `alive_probe`; collect-agent runs those after collection.
 - Ensure balanced quotes and parentheses; use only valid field names and operators per platform.

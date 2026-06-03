@@ -1,0 +1,73 @@
+{
+  "org": "示例大学",
+  "categories": [
+    {
+      "title": "对外门户与官网",
+      "color": "blue",
+      "icon": "🌐",
+      "assets": [
+        { "value": "https://www.example.edu.cn", "status": "ok", "desc": "官网门户" },
+        { "value": "https://news.example.edu.cn", "status": "ok", "desc": "新闻门户" }
+      ]
+    },
+    {
+      "title": "统一身份认证",
+      "color": "yellow",
+      "icon": "🔐",
+      "assets": [
+        { "value": "https://auth.example.edu.cn", "status": "high", "desc": "统一登录" },
+        { "value": "https://sso.example.edu.cn", "status": "risk", "desc": "身份认证" }
+      ]
+    },
+    {
+      "title": "招生教学与院系",
+      "color": "green",
+      "icon": "🎓",
+      "assets": [
+        { "value": "https://zs.example.edu.cn", "status": "ok", "desc": "招生入口" },
+        { "value": "https://jwc.example.edu.cn", "status": "high", "desc": "教务系统" },
+        { "value": "https://cs.example.edu.cn", "status": "ok", "desc": "院系站点" }
+      ]
+    },
+    {
+      "title": "VPN与远程接入",
+      "color": "orange",
+      "icon": "🛡️",
+      "assets": [
+        { "value": "https://vpn.example.edu.cn", "status": "high", "desc": "VPN入口" },
+        { "value": "https://webvpn.example.edu.cn", "status": "risk", "desc": "远程接入" }
+      ]
+    },
+    {
+      "title": "邮件与办公系统",
+      "color": "purple",
+      "icon": "💼",
+      "assets": [
+        { "value": "https://mail.example.edu.cn", "status": "high", "desc": "邮件系统" },
+        { "value": "https://oa.example.edu.cn", "status": "high", "desc": "办公系统" }
+      ]
+    },
+    {
+      "title": "真实IP与基础设施",
+      "color": "cyan",
+      "icon": "🗄️",
+      "assets": [
+        { "value": "203.0.113.10", "status": "high", "desc": "真实IP" },
+        { "value": "203.0.113.10:8443", "status": "high", "desc": "管理端口" },
+        { "value": "203.0.113.21", "status": "risk", "desc": "基础设施" }
+      ]
+    }
+  ],
+  "thirdParty": {
+    "title": "第三方/旁站·非本校",
+    "assets": [
+      { "value": "https://side.example.net", "status": "noise", "desc": "疑似旁站" },
+      { "value": "http://203.0.113.22:8080", "status": "noise", "desc": "疑似旁站" }
+    ]
+  },
+  "notes": [
+    "本图基于已知资产分类整理，便于安全评估与渗透测试。",
+    "建议优先复核高价值资产中的系统与端口。",
+    "第三方/旁站不默认归属目标，建议排除或单独验证。"
+  ]
+}

@@ -10,10 +10,17 @@ from osint_ai.error_log import ErrorRecord
 from osint_ai.schemas import Asset
 
 
-def render_markdown(payload: dict[str, Any], output_path: str | Path) -> Path:
+def render_markdown(
+    payload: dict[str, Any],
+    output_path: str | Path,
+    classification: dict[str, Any] | None = None,
+    classification_path: str | Path | None = None,
+) -> Path:
     """把 collect_result payload 渲染成正式 Markdown 报告。"""
     assets = [Asset.from_dict(item) for item in payload.get("assets", []) if isinstance(item, dict)]
     strategy_summary = payload.get("strategy_summary") if isinstance(payload.get("strategy_summary"), dict) else {}
+    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
+    verification_summary = payload.get("verification_summary") if isinstance(payload.get("verification_summary"), dict) else summary.get("verification_summary")
     errors = [
         ErrorRecord(
             collector=str(item.get("collector", "")),
@@ -33,4 +40,9 @@ def render_markdown(payload: dict[str, Any], output_path: str | Path) -> Path:
         tasks=[],
         errors=errors,
         strategy_path=str(strategy_summary.get("strategy_path") or ""),
+        summary=summary,
+        verification_summary=verification_summary if isinstance(verification_summary, dict) else None,
+        source_counts=summary.get("source_counts") if isinstance(summary.get("source_counts"), dict) else None,
+        classification=classification,
+        classification_path=classification_path,
     )

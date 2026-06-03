@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 from collections import Counter
+import copy
 from datetime import datetime, timezone
+import json
 from pathlib import Path
 from typing import Any, Iterable
+from urllib.parse import urlparse
 
+from osint_ai.ai.ai_output_validation import validate_asset_classification
 from osint_ai.error_log import ErrorRecord
 from osint_ai.schemas import Asset
 from osint_ai.text_utils import clean_text, clean_value
@@ -91,9 +95,16 @@ def write_markdown_report(
     tasks: Iterable[dict[str, Any]] | None = None,
     errors: Iterable[ErrorRecord] | None = None,
     strategy_path: str | None = None,
+    summary: dict[str, Any] | None = None,
+    verification_summary: dict[str, Any] | None = None,
+    source_counts: dict[str, Any] | None = None,
+    classification: dict[str, Any] | None = None,
+    classification_path: str | Path | None = None,
 ) -> Path:
     items = [_normalize_asset(item) for item in assets]
     layers = _layer_assets(items)
+    classification_payload, classification_note = _load_classification_or_fallback(items, target, classification, classification_path)
+    category_lookup = _classification_category_lookup(classification_payload)
     error_items = _dedupe_errors(list(errors or []))
     task_items = list(tasks or [])
     output = Path(output_path)
@@ -116,28 +127,33 @@ def write_markdown_report(
         "| 分层 | 数量 | 判定标准 | 建议 |",
         "|---|---:|---|---|",
         f"| 已确认可达 | {len(layers['confirmed'])} | alive_probe 返回 200/302/401 且标题有意义 | 优先纳入资产台账和重点防护面 |",
-        f"| 待验证 | {len(layers['pending'])} | FOFA/Quake 单源或 WAF 拦截 | 使用人工访问、DNS、证书和日志进一步确认 |",
+        f"| 待验证 | {len(layers['pending'])} | FOFA/Quake/zerozone/hunter 单源或 WAF 拦截 | 使用人工访问、DNS、证书和日志进一步确认 |",
         f"| 低质量 | {len(layers['low'])} | 非 WAF 403、404、证书不匹配或明显噪音 | 不作为高价值入口，必要时低频复核 |",
         "",
     ]
 
     lines.extend(_source_summary(items))
     lines.extend(_asset_table("## 3. 已确认可达资产", layers["confirmed"]))
-    lines.extend(_asset_table("## 4. 待验证资产", layers["pending"]))
-    lines.extend(_asset_table("## 5. 低质量资产", layers["low"]))
-    lines.extend(_unreachable_section(layers["pending"] + layers["low"]))
+    lines.extend(
+        _asset_table(
+            "## 4. 待验证资产",
+            layers["pending"],
+            category_lookup=(category_lookup if classification_payload else None),
+            reachability_reason=True,
+        )
+    )
+    lines.extend(_asset_table("## 5. 低质量资产", layers["low"], reachability_reason=True))
     lines.extend(_high_value_section(layers["confirmed"]))
+    lines.extend(_classification_sections(classification_payload, classification_note, layers))
     lines.extend(_error_section(error_items, task_items))
     lines.extend(
         [
             "",
             "## 8. 后续建议",
             "",
-            "- 优先处理“已确认可达”中的登录、认证、管理、VPN、OA、API 等入口。",
-            "- “待验证”及不可达资产逐项见“5.1 不可达与受限资产分析”，按其中原因分析与建议复核。",
-            "- “待验证”资产不要直接作为暴露面结论，应结合浏览器访问、证书、DNS、WAF 日志或主机归属复核。",
+            "- 优先核验“已确认可达”中的登录/认证/管理/VPN/OA/API 入口。",
+            "- “待验证”资产按表中“原因”列复核（浏览器访问、证书、DNS、WAF 日志或主机归属），不要直接当暴露面结论。",
             "- “低质量”资产默认不纳入高价值入口，除非有业务方或日志证据补强。",
-            "- 证书不匹配通常代表单源搜索命中或反代配置异常，应重点降低误报权重。",
             "",
         ]
     )
@@ -164,10 +180,8 @@ def _asset_layer(asset: Asset) -> str:
         return "confirmed"
     if status == 404 or (status == 403 and not is_waf) or tls_error == "san_mismatch" or "噪音资产" in asset.tags:
         return "low"
-    if asset.source in {"fofa", "quake"} or is_waf or "待验证" in asset.tags:
+    if asset.source in {"fofa", "quake", "zerozone", "hunter"} or is_waf or "待验证" in asset.tags:
         return "pending"
-    if asset.confidence >= 0.70:
-        return "confirmed"
     if asset.confidence < 0.40:
         return "low"
     return "pending"
@@ -184,29 +198,42 @@ def _source_summary(items: list[Asset]) -> list[str]:
     return lines
 
 
-def _asset_table(title: str, items: list[Asset]) -> list[str]:
-    lines = [
-        title,
-        "",
-        "| 资产 | 状态码 | 标题 | 来源 | verified_by | tls_status | 标签 | 可信度 |",
-        "|---|---:|---|---|---|---|---|---:|",
-    ]
+def _asset_table(
+    title: str,
+    items: list[Asset],
+    *,
+    category_lookup: dict[str, str] | None = None,
+    reachability_reason: bool = False,
+) -> list[str]:
+    headers = ["资产", "状态码", "标题", "来源", "tls_status", "标签"]
+    aligns = ["---", "---:", "---", "---", "---", "---"]
+    if category_lookup is not None:
+        headers.append("业务类目")
+        aligns.append("---")
+    if reachability_reason:
+        headers.append("原因")
+        aligns.append("---")
+    lines = [title, ""]
+    lines.append("| " + " | ".join(headers) + " |")
+    lines.append("|" + "|".join(aligns) + "|")
     for item in items:
         metadata = item.metadata or {}
-        lines.append(
-            "| {asset} | {status} | {title} | {source} | {verified_by} | {tls_status} | {tags} | {confidence:.2f} |".format(
-                asset=_escape(item.asset),
-                status=_status(item) or "",
-                title=_escape(clean_text(metadata.get("title"))),
-                source=_escape(item.source),
-                verified_by=_escape(_verified_by(item)),
-                tls_status=_escape(_tls_status(item)),
-                tags=_escape(", ".join(item.tags)),
-                confidence=item.confidence,
-            )
-        )
+        row = [
+            _escape(item.asset),
+            str(_status(item) or ""),
+            _escape(clean_text(metadata.get("title"))),
+            _escape(item.source),
+            _escape(_tls_status(item)),
+            _escape(", ".join(item.tags)),
+        ]
+        if category_lookup is not None:
+            row.append(_escape(category_lookup.get(item.asset) or "未分类"))
+        if reachability_reason:
+            analysis = _reachability_analysis(item)
+            row.append(_escape(analysis[0] if analysis else "情报源单源，待人工核验"))
+        lines.append("| " + " | ".join(row) + " |")
     if not items:
-        lines.append("| 无 |  |  |  |  |  |  | 0.00 |")
+        lines.append("| " + " | ".join(["无", *([""] * (len(headers) - 1))]) + " |")
     lines.append("")
     return lines
 
@@ -218,22 +245,21 @@ def _high_value_section(items: list[Asset]) -> list[str]:
         "",
         "本章节只列“已确认可达”资产。",
         "",
-        "| 资产 | 状态码 | 标题 | verified_by | tls_status | 可信度 |",
-        "|---|---:|---|---|---|---:|",
+        "| 资产 | 状态码 | 标题 | 来源 | tls_status |",
+        "|---|---:|---|---|---|",
     ]
     for item in high_value:
         lines.append(
-            "| {asset} | {status} | {title} | {verified_by} | {tls_status} | {confidence:.2f} |".format(
+            "| {asset} | {status} | {title} | {source} | {tls_status} |".format(
                 asset=_escape(item.asset),
                 status=_status(item) or "",
                 title=_escape(clean_text((item.metadata or {}).get("title"))),
-                verified_by=_escape(_verified_by(item)),
+                source=_escape(item.source),
                 tls_status=_escape(_tls_status(item)),
-                confidence=item.confidence,
             )
         )
     if not high_value:
-        lines.append("| 无 |  |  |  |  | 0.00 |")
+        lines.append("| 无 |  |  |  |  |")
     lines.append("")
     return lines
 
@@ -293,44 +319,287 @@ def _reachability_analysis(asset: Asset) -> tuple[str, str] | None:
         return TLS_REASONS[tls_error]
 
     # 情报源单源、未能确认存活
-    if asset.source in {"fofa", "quake"} or "待验证" in asset.tags:
+    if asset.source in {"fofa", "quake", "zerozone", "hunter"} or "待验证" in asset.tags:
         return (
-            "为情报源（FOFA/Quake）数据且探测未确认存活，存在误报或资产已变更的可能",
+            "为情报源（FOFA/Quake/zerozone/hunter）数据且探测未确认存活，存在误报或资产已变更的可能",
             "人工浏览器访问核验；核对 DNS、证书与主机归属后再纳入结论",
         )
     return None
 
 
-def _unreachable_section(items: list[Asset]) -> list[str]:
-    """列出未确认可达资产的原因分析与处置建议。"""
-    rows: list[tuple[Asset, str, str]] = []
-    for item in items:
-        analysis = _reachability_analysis(item)
-        if analysis:
-            rows.append((item, analysis[0], analysis[1]))
+def _classification_sections(
+    classification: dict[str, Any] | None,
+    fallback_note: str | None,
+    layers: dict[str, list[Asset]],
+) -> list[str]:
+    if classification is None:
+        return []
+    lines = _classification_table(classification, fallback_note)
+    lines.extend(_architecture_asset_map_link())
+    return lines
+
+
+def _load_classification_or_fallback(
+    items: list[Asset],
+    target: str | None,
+    classification: dict[str, Any] | None,
+    classification_path: str | Path | None,
+) -> tuple[dict[str, Any] | None, str | None]:
+    payload = classification
+    if payload is None and classification_path:
+        try:
+            loaded = json.loads(Path(classification_path).read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                payload = loaded
+            else:
+                return _fallback_classification(items, target), "分类文件不是 JSON 对象，已使用确定性兜底分类。"
+        except (OSError, json.JSONDecodeError) as exc:
+            return _fallback_classification(items, target), f"分类文件读取失败（{exc.__class__.__name__}），已使用确定性兜底分类。"
+    if payload is None:
+        return None, None
+    errors = validate_asset_classification(payload)
+    if errors:
+        return _fallback_classification(items, target), "AI 分类校验未通过，已使用确定性兜底分类：" + "；".join(errors[:5])
+    return _merge_classification_with_fallback(payload, items, target)
+
+
+def _merge_classification_with_fallback(
+    payload: dict[str, Any],
+    items: list[Asset],
+    target: str | None,
+) -> tuple[dict[str, Any], str | None]:
+    """以采集资产为全集，AI 分类只叠加语义；AI 未覆盖的资产用确定性兜底补齐。
+
+    AI 分类残缺时（只分类了部分主机），保证报告分类表与 asset_map 始终覆盖全部
+    采集主机入口，避免资产凭空消失。合并是纯确定性的，不调用 LLM。
+    """
+    classified = [item for item in payload.get("assets", []) if isinstance(item, dict)]
+    seen = {_asset_hostport(item.get("asset")) for item in classified if item.get("asset")}
+    seen.discard("")
+    covered_count = len(seen)
+    missing: list[Asset] = []
+    for asset in items:
+        key = _asset_hostport(asset.asset)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        missing.append(asset)
+    if not missing:
+        return payload, None
+
+    merged = copy.deepcopy(payload)
+    root = _root_domain(target)
+    categories = merged.get("categories")
+    if not isinstance(categories, list):
+        categories = merged["categories"] = []
+    assets_list = merged.get("assets")
+    if not isinstance(assets_list, list):
+        assets_list = merged["assets"] = []
+    sidestations = merged.get("sidestations")
+    if not isinstance(sidestations, list):
+        sidestations = merged["sidestations"] = []
+    fallback_defs = {
+        "core_assets": {"id": "core_assets", "name": "本校资产（兜底）", "is_high_value": False, "members": [], "rationale": "AI 未覆盖，确定性兜底归类为本单位资产，需复核业务语义。"},
+        "third_party": {"id": "third_party", "name": "第三方旁站/非本校（兜底）", "is_high_value": False, "members": [], "rationale": "AI 未覆盖，确定性兜底识别为第三方/旁站，需复核归属。"},
+        "noise": {"id": "noise", "name": "噪音（兜底）", "is_high_value": False, "members": [], "rationale": "AI 未覆盖，确定性兜底识别为低质量或噪音资产。"},
+    }
+    categories_by_id = {str(item.get("id")): item for item in categories if isinstance(item, dict)}
+    for asset in missing:
+        category_id, ownership = _fallback_category(asset, root)
+        category = categories_by_id.get(category_id)
+        if category is None:
+            category = dict(fallback_defs[category_id])
+            categories.append(category)
+            categories_by_id[category_id] = category
+        members = category.setdefault("members", [])
+        if isinstance(members, list) and asset.asset not in members:
+            members.append(asset.asset)
+        high = _is_high_value(asset)
+        category["is_high_value"] = bool(category.get("is_high_value") or high)
+        assets_list.append(
+            {
+                "asset": asset.asset,
+                "category_id": category_id,
+                "ownership": ownership,
+                "is_high_value": high,
+                "confidence": 0.4,
+                "reason": "AI 分类未覆盖，确定性兜底补齐，需 AI 或人工复核业务语义。",
+            }
+        )
+        if ownership in {"third_party", "unrelated"}:
+            sidestations.append({"asset": asset.asset, "provider": "", "note": "AI 未覆盖，确定性兜底识别为第三方/旁站或非本校资产。"})
+    note = f"AI 分类覆盖 {covered_count} 个主机入口，采集共 {len(seen)} 个；{len(missing)} 个未覆盖入口已确定性兜底补齐。"
+    return merged, note
+
+
+def _classification_table(classification: dict[str, Any], fallback_note: str | None) -> list[str]:
+    assets = [item for item in classification.get("assets", []) if isinstance(item, dict)]
+    assets_by_category: dict[str, list[dict[str, Any]]] = {}
+    for item in assets:
+        assets_by_category.setdefault(str(item.get("category_id") or ""), []).append(item)
     lines = [
-        "## 5.1 不可达与受限资产分析",
+        "## 资产语义分类(AI)",
         "",
-        "本章节针对未能确认可达（含 WAF 拦截、网络不可达、证书异常、情报源单源等）的资产，逐项给出原因分析与处置建议。",
-        "",
-        "| 资产 | 状态码 | tls_status | WAF | 原因分析 | 建议 |",
-        "|---|---:|---|---|---|---|",
+        "本章节为 AI 业务语义分类，与前文可达性分层正交；是否可达仍以前文 alive_probe 分层为准。",
     ]
-    for item, reason, suggestion in rows:
+    if fallback_note:
+        lines.extend(["", f"> {fallback_note}"])
+    lines.extend(
+        [
+            "",
+            "| 类目 | 成员数 | 代表资产 | 归属 | 是否高价值 | 说明 |",
+            "|---|---:|---|---|---|---|",
+        ]
+    )
+    categories = [item for item in classification.get("categories", []) if isinstance(item, dict)]
+    for category in categories:
+        cid = str(category.get("id") or "")
+        members = assets_by_category.get(cid, [])
+        member_names = [str(item.get("asset") or "") for item in members if item.get("asset")]
+        if not member_names:
+            member_names = [str(item) for item in category.get("members", []) if item][:3]
+        ownership = sorted({str(item.get("ownership") or "") for item in members if item.get("ownership")})
+        is_high = bool(category.get("is_high_value") or any(item.get("is_high_value") for item in members))
         lines.append(
-            "| {asset} | {status} | {tls_status} | {waf} | {reason} | {suggestion} |".format(
-                asset=_escape(item.asset),
-                status=_status(item) or "",
-                tls_status=_escape(_tls_status(item)),
-                waf="是" if _is_waf(item) else "否",
-                reason=_escape(reason),
-                suggestion=_escape(suggestion),
+            "| {name} | {count} | {members} | {ownership} | {high} | {rationale} |".format(
+                name=_escape(category.get("name") or cid or "未分类"),
+                count=len(members),
+                members=_escape(", ".join(member_names[:3]) or "无"),
+                ownership=_escape(", ".join(ownership) or "未知"),
+                high="是" if is_high else "否",
+                rationale=_escape(category.get("rationale") or ""),
             )
         )
-    if not rows:
-        lines.append("| 无 |  |  |  | 全部资产均已确认可达或无待分析项 |  |")
+    if not categories:
+        lines.append("| 无 | 0 | 无 | 未知 | 否 | 无分类数据 |")
     lines.append("")
     return lines
+
+
+def _architecture_asset_map_link() -> list[str]:
+    return [
+        "## 资产架构图",
+        "",
+        "资产架构图使用同目录生成的单文件 HTML：",
+        "",
+        "- [打开资产架构图 asset_map.html](asset_map.html)",
+        "",
+        "> `asset_map.html` 由 report-agent 同步生成，包含完整分类卡片、可达性状态、高价值清单与第三方/旁站区块；Markdown 报告不再重复渲染图形。",
+        "",
+    ]
+
+
+def _classification_category_lookup(classification: dict[str, Any] | None) -> dict[str, str]:
+    if not classification:
+        return {}
+    categories = {
+        str(item.get("id") or ""): str(item.get("name") or item.get("id") or "未分类")
+        for item in classification.get("categories", [])
+        if isinstance(item, dict)
+    }
+    result: dict[str, str] = {}
+    for item in classification.get("assets", []):
+        if not isinstance(item, dict):
+            continue
+        asset_value = str(item.get("asset") or "")
+        if not asset_value:
+            continue
+        category_id = str(item.get("category_id") or "")
+        result[asset_value] = categories.get(category_id, category_id or "未分类")
+    return result
+
+
+def _fallback_classification(items: list[Asset], target: str | None) -> dict[str, Any]:
+    root = _root_domain(target)
+    categories = [
+        {"id": "core_assets", "name": "本校资产", "is_high_value": False, "members": [], "rationale": "域名归属目标根域或为目标相关基础设施。"},
+        {"id": "third_party", "name": "第三方旁站/非本校", "is_high_value": False, "members": [], "rationale": "域名不属于目标根域，需人工复核归属。"},
+        {"id": "noise", "name": "噪音", "is_high_value": False, "members": [], "rationale": "低质量、错误页或明显噪音资产。"},
+    ]
+    assets: list[dict[str, Any]] = []
+    for item in items:
+        category_id, ownership = _fallback_category(item, root)
+        high = _is_high_value(item)
+        categories_by_id = {category["id"]: category for category in categories}
+        categories_by_id[category_id]["members"].append(item.asset)
+        categories_by_id[category_id]["is_high_value"] = bool(categories_by_id[category_id]["is_high_value"] or high)
+        assets.append(
+            {
+                "asset": item.asset,
+                "category_id": category_id,
+                "ownership": ownership,
+                "is_high_value": high,
+                "confidence": 0.45,
+                "reason": "确定性兜底分类，需 AI 或人工复核业务语义。",
+            }
+        )
+    nodes = [
+        {"id": "org", "label": target or "目标组织", "type": "org"},
+        {"id": "core_assets", "label": "本校资产", "type": "domain_group"},
+        {"id": "third_party", "label": "第三方旁站/非本校", "type": "domain_group"},
+        {"id": "noise", "label": "噪音", "type": "domain_group"},
+    ]
+    edges = [
+        {"from": "org", "to": "core_assets"},
+        {"from": "org", "to": "third_party"},
+        {"from": "org", "to": "noise"},
+    ]
+    for item in assets:
+        edges.append({"from": item["category_id"], "to": f"asset:{item['asset']}"})
+    return {
+        "target": target or "",
+        "organization": target or "",
+        "categories": categories,
+        "assets": assets,
+        "architecture": {"nodes": nodes, "edges": edges},
+        "sidestations": [
+            {"asset": item["asset"], "provider": "", "note": "确定性兜底识别为第三方/旁站或非本校资产。"}
+            for item in assets
+            if item["ownership"] in {"third_party", "unrelated"}
+        ],
+    }
+
+
+def _fallback_category(asset: Asset, root: str) -> tuple[str, str]:
+    if "噪音资产" in asset.tags or _asset_layer(asset) == "low":
+        return "noise", "unrelated"
+    host = _asset_host(asset.asset)
+    if root and (host == root or host.endswith(f".{root}")):
+        return "core_assets", "core"
+    if asset.asset_type == "ip":
+        return "core_assets", "secondary"
+    return "third_party", "third_party"
+
+
+def _root_domain(target: str | None) -> str:
+    value = str(target or "").strip().lower().rstrip(".")
+    if value.startswith(("http://", "https://")):
+        value = urlparse(value).hostname or ""
+    return value
+
+
+def _asset_host(value: str) -> str:
+    text = str(value or "").strip().lower()
+    if text.startswith(("http://", "https://")):
+        return (urlparse(text).hostname or "").rstrip(".")
+    return text.split("/", 1)[0].split(":", 1)[0].rstrip(".")
+
+
+def _asset_hostport(value: str) -> str:
+    """归一化为 host[:port]，作为合并去重键：纯写法差异（http:// 与裸域名、默认端口）合并，
+    同主机不同端口（如管理端口）保留为独立入口。"""
+    text = str(value or "").strip().lower().rstrip(".")
+    if not text:
+        return ""
+    if text.startswith(("http://", "https://")):
+        parsed = urlparse(text)
+        host = (parsed.hostname or "").rstrip(".")
+        try:
+            port = parsed.port
+        except ValueError:
+            port = None
+        return f"{host}:{port}" if port else host
+    return text.split("/", 1)[0]
 
 
 def _error_section(errors: list[ErrorRecord], tasks: list[dict[str, Any]]) -> list[str]:
@@ -349,10 +618,6 @@ def _error_section(errors: list[ErrorRecord], tasks: list[dict[str, Any]]) -> li
         lines.append("| 无 | 正常 | 未记录错误或跳过项 | 无 |")
     lines.append("")
     return lines
-
-
-def _verified_by(asset: Asset) -> str:
-    return ", ".join(sorted(_source_set(asset)))
 
 
 def _source_set(asset: Asset) -> set[str]:

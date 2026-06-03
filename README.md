@@ -9,7 +9,7 @@ collect_server(MCP)
   -> workflow(dev/full)
   -> collectors(fofa/quake/zerozone/hunter + 后置 dns/real_ip/alive_probe)
   -> semantic_cleaner
-  -> report_writer
+  -> report_writer(Markdown 报告 + asset_map.html 资产图)
 ```
 
 策略侧独立链路：
@@ -35,10 +35,11 @@ target_intelligence(画像) -> retrieve_hints(记忆)
 ## 关键原则
 
 - 代码不直接调用 LLM；AI/skill 结果作为 JSON 参数传入。
-- 策略模板与确定性兜底策略共用默认源策略：基础源为 FOFA/Quake；配置 `ZEROZONE_KEY_ID` 后追加 zerozone；配置奇安信鹰图 / Hunter key 后追加 hunter；模板不包含 DNS、real_ip、alive_probe 任务。
+- 策略模板与确定性兜底策略共用分层源策略：FOFA/Quake 作为基础测绘源；0.zone 配置 `ZEROZONE_KEY_ID` 后按组织关联/攻击面意图单独生成查询；奇安信鹰图 / Hunter 有 key 时作为国内补充源动态追加；模板不包含 DNS、real_ip、alive_probe 任务。
 - 资产“已确认可达”只能来自本轮 `alive_probe`。
 - 输出路径锚定项目根，不依赖当前工作目录。
 - 不读 `.env`，不输出完整 secret，不保存 body 全文。
+- 资产语义分类和可视化属于报告消费层；分类 JSON 由 skill 产出，代码只校验、兜底和渲染。
 
 ## 采集模式
 
@@ -144,7 +145,7 @@ password =
 3. collect-agent.run_collect(target, target_type 或 strategy_path)
 4. collect-agent.read_collect_json(path)           # 默认 summary
 5. collect-agent.read_collect_json(path, view="assets", offset=0, limit=50)  # 需要资产时
-6. report-agent.generate_report(input_path=path)   # 需要报告时
+6. report-agent.generate_report(input_path=path, classification_path=可选)  # 需要报告时
 7. report-agent.read_report(path=report_path)
 ```
 
@@ -154,7 +155,7 @@ password =
 - 没有 `strategy_path` 就跳过 `validate_strategy`。
 - `run_collect` 成功后只使用返回的 collect JSON 路径。
 - 不用 `view="full"` 读取大型 collect JSON；资产必须分页。
-- report agent 只接收 collect JSON 路径，不接收完整 JSON 正文。
+- report agent 只接收 collect JSON 路径和可选 `classification_path`，不接收完整 JSON 正文。
 - learning/memory 是采集后的独立动作，不在 `run_collect` 内等待。
 
 示例：
@@ -193,10 +194,48 @@ password =
 ## 报告分层
 
 - 已确认可达：本轮 `alive_probe` 返回 `200/302/401` 且标题有意义。
-- 待验证：FOFA/Quake 单源、WAF 拦截、或仅尝试过但未成功确认。
+- 待验证：FOFA/Quake/zerozone/hunter 单源、WAF 拦截、或仅尝试过但未成功确认。
 - 低质量：非 WAF 403/404、证书不匹配、明显错误页或噪声。
 
 高价值入口只从“已确认可达”中筛选。
+
+## 资产语义分类与可视化
+
+报告中的“已确认可达 / 待验证 / 低质量”是确定性可达性分层；“统一身份认证、VPN、教务、OA、基础设施、第三方旁站”等是业务语义分类，两者互相独立。
+
+可选流程：
+
+```text
+asset_classification skill
+  -> report-agent.validate_asset_classification
+  -> report-agent.save_asset_classification
+  -> report-agent.generate_report(input_path, classification_path)
+```
+
+`generate_report` 会生成：
+
+- `report.md`：Markdown 报告，包含可选“资产语义分类(AI)”和 Mermaid“资产架构图”。
+- `asset_map.html`：纯 HTML/CSS/JS 的单文件网络资产测绘架构图，离线可打开，数据位于文件顶部 `const data`。
+- `summary.json`：报告摘要。
+
+`asset_map.html` 的底部“高价值资产（优先级：高）”清单按归属分组展示：
+
+- `本校/本单位资产`
+- `第三方/旁站·非本单位`
+
+资产条目后面的括号只写业务种类标签，例如 `VPN`、`SSO`、`OA`、`邮件`、`真实IP`、`管理端口`；不要写 `本校资产`、`第三方旁站`、`非本校` 这类归属词。归属由分组表达，种类由 `desc` 或模板兜底识别表达。高价值清单内部按资产种类排序。
+
+独立可复用 Skill：
+
+```text
+asset-mapping-viz/
+├── SKILL.md
+├── references/
+├── assets/template.html
+└── examples/data.example.json
+```
+
+`asset-mapping-viz` 用于把任意目标的一批域名/IP 归类、标状态、生成极简标签，并渲染为 HTML 资产架构图。换学校、企业、政府或医院目标时，只需要准备新的 data JSON，模板和规则不变。生成 data 时，`desc` 应写资产用途/种类，不写归属；如果标题或 URL 没有明显关键字，由 AI 根据分类、端口、标题和上下文判断一个中性种类标签。
 
 ## 验证
 
@@ -205,10 +244,11 @@ password =
 .venv\Scripts\python.exe -m compileall agents apps osint_ai osint_mcp runtime scripts tests main.py -q
 ```
 
-## ZeroZone default source policy
+## Source policy
 
-- Intent templates and deterministic fallback strategies use the same default collector policy.
-- Without `ZEROZONE_KEY_ID` and a 奇安信鹰图 / Hunter key, default query expansion is `fofa + quake`.
-- With `ZEROZONE_KEY_ID`, default query expansion appends `zerozone`.
-- With a 奇安信鹰图 / Hunter key, default query expansion appends `hunter`.
+- Intent templates and deterministic fallback strategies use the same source policy.
+- FOFA / Quake run as the primary parallel mapping sources.
+- With `ZEROZONE_KEY_ID`, strategy generation adds separate 0.zone organization-association / attack-surface queries instead of translating FOFA/Quake queries mechanically.
+- With a 奇安信鹰图 / Hunter key, strategy generation appends Hunter as a domestic mapping supplement.
+- Full mode dispatches FOFA/Quake/0.zone first, then Hunter if configured.
 - Strategy files remain query-only: no `dns`, `real_ip`, or `alive_probe` tasks.

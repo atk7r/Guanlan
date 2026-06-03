@@ -40,14 +40,12 @@ def backfill_feature_store(store: dict[str, Any]) -> tuple[dict[str, Any], dict[
             term = str((record or {}).get("value") or key) if isinstance(record, dict) else str(key)
             canonical, decision = resolver(field_name, term)
             incoming = _feature_record(record, term)
-            incoming["value"] = term
             if canonical in new_features[field_name]:
                 merged = _merge_records(new_features[field_name][canonical], incoming)
-                _record_alias(merged, term, decision)
+                _record_alias(merged, canonical, term, decision)
                 new_features[field_name][canonical] = merged
                 changes.append({"field": field_name, "variant": term, "canonical": canonical, "by": decision.get("by")})
             else:
-                incoming["value"] = canonical
                 new_features[field_name][canonical] = incoming
 
     result["features"] = new_features
@@ -68,7 +66,7 @@ def _feature_record(record: object, term: str) -> dict[str, Any]:
     else:
         item = {}
     now = utc_now_iso()
-    item.setdefault("value", term)
+    item.pop("value", None)  # 结构瘦身：key 即 value，不再冗存
     item.setdefault("weight", 0.5)
     item.setdefault("confidence", 0.5)
     item.setdefault("hits", 0)
@@ -80,7 +78,7 @@ def _feature_record(record: object, term: str) -> dict[str, Any]:
     item.setdefault("last_seen", now)
     item.setdefault("sources", [])
     item.setdefault("patterns", [])
-    item.setdefault("examples", [])
+    item.pop("examples", None)  # 结构瘦身：lesson 溯源句上移到 store 顶层 examples 池
     return item
 
 
@@ -92,15 +90,17 @@ def _merge_records(existing: dict[str, Any], incoming: dict[str, Any]) -> dict[s
     merged["confidence"] = round(max(float(merged.get("confidence") or 0.0), float(incoming.get("confidence") or 0.0)), 4)
     merged["first_seen"] = min(str(merged.get("first_seen") or ""), str(incoming.get("first_seen") or "")) or incoming.get("first_seen")
     merged["last_seen"] = max(str(merged.get("last_seen") or ""), str(incoming.get("last_seen") or "")) or incoming.get("last_seen")
-    for key in ("sources", "patterns", "examples", "aliases", "alias_log"):
+    merged.pop("value", None)
+    merged.pop("examples", None)
+    for key in ("sources", "patterns", "aliases", "alias_log"):
         merged[key] = _merge_lists(merged.get(key), incoming.get(key), limit=30 if key in {"aliases", "alias_log"} else 20)
     merged["status"] = _status_for_record(merged)
     return merged
 
 
-def _record_alias(feature: dict[str, Any], variant: str, decision: dict[str, Any]) -> None:
+def _record_alias(feature: dict[str, Any], canonical: str, variant: str, decision: dict[str, Any]) -> None:
     text = str(variant or "").strip()
-    if not text or text == str(feature.get("value") or ""):
+    if not text or text == str(canonical or ""):
         return
     aliases = _merge_lists(feature.get("aliases"), [text], limit=30)
     feature["aliases"] = aliases

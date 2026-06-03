@@ -37,6 +37,10 @@ class MultiSourceScoreTests(unittest.TestCase):
     def test_single_source_penalty(self) -> None:
         self.assertAlmostEqual(asset_quality_score(_asset()), 0.35)  # 0.5 - 0.15
 
+    def test_zerozone_single_source_is_capped_below_confirmed_threshold(self) -> None:
+        score = asset_quality_score(_asset(asset_type="url", source="zerozone", status_code=200, title="Portal"))
+        self.assertLess(score, 0.70)
+
     def test_dual_source_boost(self) -> None:
         self.assertAlmostEqual(asset_quality_score(_asset(merged=["quake"])), 0.65)  # 0.5 + 0.15
 

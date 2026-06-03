@@ -10,7 +10,7 @@ from typing import Any, Iterable
 from agents.strategy_agent.schemas import CollectionTask
 from agents.strategy_agent.strategy_bridge import validate_strategy_tasks
 from agents.strategy_memory_agent.taxonomy import normalize_target_category
-from osint_ai.collectors.query_builder import expand_intents
+from osint_ai.collectors.query_builder import expand_intents, expand_zerozone_org_intents, hunter_intent_collectors
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -70,9 +70,12 @@ def render_strategy_variables(strategy: dict[str, Any], context: dict[str, Any])
         raise ValueError("rendered strategy must be an object")
     # Expand intent-based tasks (new format) and merge with any explicit tasks
     intents = rendered.pop("intents", None) or []
+    zerozone_intents = rendered.pop("zerozone_intents", None) or []
     expanded = expand_intents(intents) if intents else []
+    zerozone_expanded = expand_zerozone_org_intents(zerozone_intents) if zerozone_intents else []
+    hunter_expanded = expand_intents(intents, collectors=hunter_intent_collectors()) if intents else []
     existing = list(rendered.get("tasks") or [])
-    all_tasks = existing + expanded
+    all_tasks = existing + expanded + zerozone_expanded + hunter_expanded
     if all_tasks:
         rendered["tasks"] = validate_strategy_tasks(all_tasks)
     return rendered

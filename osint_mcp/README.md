@@ -58,8 +58,31 @@ dev = true
 ## report-agent 工具
 
 - `generate_report`
+- `validate_asset_classification`
+- `save_asset_classification`
 - `list_reports`
 - `read_report`
+
+`generate_report` 输入为 collect JSON 路径，可选传入已保存的 `classification_path`。full 报告会同步生成：
+
+- Markdown 报告：`report.md`
+- 单文件 HTML 资产图：`asset_map.html`
+- 摘要：`summary.json`
+
+`asset_map.html` 的高价值资产清单按归属分成 `本校/本单位资产` 与 `第三方/旁站·非本单位`。资产后面的括号只显示种类标签，例如 `VPN`、`SSO`、`OA`、`邮件`、`真实IP`、`管理端口`；归属不要写在资产后面。清单内部按种类排序。
+
+`list_reports` / `read_report` 支持读取 report-agent 输出目录下的 `.md`、`.json`、`.html` 文件。
+
+资产语义分类推荐调用顺序：
+
+```text
+asset_classification skill
+  -> validate_asset_classification
+  -> save_asset_classification
+  -> generate_report(input_path, classification_path)
+```
+
+如果只需要通用可视化模板，可使用项目根目录 `asset-mapping-viz/` Skill：按 references 生成 data JSON，再套用 `assets/template.html`。生成 data 时，`desc` 写业务种类，不写 `本校资产`、`第三方旁站`、`非本校` 这类归属词。
 
 ## strategy-agent 工具
 

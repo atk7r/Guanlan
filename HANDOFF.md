@@ -4,12 +4,12 @@
 
 ## 状态
 
-- 日期：2026-06-01
+- 日期：2026-06-03
 - 当前分支：`main`
 - 远端状态：`origin/main` 已更新到当前 `main`
 - 最新提交：以 `git log -1 --oneline` 为准
 - 功能分支：`feat/strategy-flatten-and-term-dedup` 与 `main` 指向同一提交
-- 当前基线：`179` 个单元测试通过，`compileall` 通过
+- 当前基线：206 个单元测试通过，完整 `compileall agents apps osint_ai osint_mcp runtime scripts tests main.py` 通过（2026-06-03 本地验证）
 - 文档状态：`CLAUDE.md`、`README.md`、`agents/strategy_agent/README.md`、本文件已同步零零信安 / Hunter / 动态默认源策略说明
 
 ## 架构方向
@@ -21,6 +21,13 @@
 
 ## 最近完成
 
+- 特征库去冗余（治本：改写入逻辑 + 回填历史）：`agents/strategy_memory_agent/feature_store.py` 三处瘦身——(1) term 不再存 `value`（key 即 value，`_iter_features` 早已 `record.get("value") or key` 兼容）；(2) lesson 溯源句不再逐 term 冗存（原 `_update_feature` 给每个 term `_append_unique("examples", lesson.lesson)`，同一句被复制到该轮所有 term，实测 982 条 examples 去重后仅 17 句、重复率 98%），改为去重上移到 store 顶层 `examples` 池（上限 `MAX_STORE_EXAMPLES=50`）；(3) 新增保守 `STOPWORDS`，`_clean_term` 整词命中即丢（the/and/welcome/page/test/http… 领域词 China/Education/Research 保守保留）。`_record_alias` 改用传入 canonical 比较（不再依赖被删的 `value`）。同步修 `scripts/backfill_feature_store_canonical.py`（不再写回 `value`/term 级 `examples`，`_record_alias` 加 canonical 参数），否则它会把冗余加回。新增一次性结构回填工具 `scripts/prune_feature_store.py`（默认 dry-run，`--write` 落盘：删 term 级 value/examples、溯源句上移、丢停用词 term）。已对真实库落盘：education `output/strategy_memory_agent/strategy_features/education-lessons.json` 626.7→355.2 KB（value_removed=790、examples_removed=790、停用词 term 删 28、examples 池 17），enterprise 同步瘦身；`feature_store_to_hints` 检索照常返回 hints。新增/更新测试：`test_feature_store_merge`（锁 term 无 value/examples、store 有 examples 池、停用词过滤）、新增 `test_prune_feature_store`；全量 211 测试通过、compileall 通过。注意：memory-agent MCP 常驻，改动后需重启该 server 生效。
+- 报告输出路径规范化（减少文件夹）：同一目标的所有报告产物收敛到单棵树 `output/report_agent/<target>/`，固定四个文件 `report.md` / `asset_map.html` / `summary.json` / `classification.json`，每次覆盖、不留历史，不再分 `reports/`、`latest/`、`classifications/` 三棵并列树，也不再按 `run_id` 堆子目录。`agents/report_agent/report_writer.py` 删除 `_update_latest` 与文件复制，新增 `target_output_dir(target)` 统一目录并 sanitize 目标名；返回 `paths` 去掉 `latest_md` / `latest_json` / `latest_asset_map`，只保留 `report` / `asset_map` / `summary`。`osint_mcp/report_server/tools.py`：`save_asset_classification` 写到 `<target>/classification.json`（复用 `target_output_dir`，删除 `CLASSIFICATION_ROOT` 与未用的 `_safe_segment`），`list_reports` 基目录改为 `REPORT_ROOT`，`classification_path` 校验放宽到 `output/report_agent` 下。`apps/cli/main.py` full 模式改打印 `asset_map.html` 路径（原 `latest.md`）。`server.py` 两处工具描述、CLAUDE.md §2.1/§5 路径示例同步更新。`tests/test_asset_map_renderer.py` 改断言无 `latest_asset_map`、产物落在 `<target>/`。206 测试全过、compileall 通过。**注意：report-agent MCP 是常驻进程，改动后需重启该 server 才生效；旧的 `output/report_agent/{reports,latest,classifications,report_link_check,report_trim_check}/` 目录是历史产物，可本地删除（均在 gitignore 的 output/ 下）。**
+- 采集后验证链路修复：`alive_probe` 探测资产现在在 metadata 记录 `probe_origin`；`agents/collect_agent/asset_verification.py` 会把本轮 alive_probe 的状态码、标题、final_url、redirect_chain、favicon_hash、content_type、tls 等证据回填到触发探测的原始资产，并把 `alive_probe` 写入 `raw.merged_sources`。同主机重定向（如 `http://h:9090` -> `/login.jsp`）的探测资产会被消费掉，不再产生重复条目；跨主机重定向仍保留探测资产。`verify_assets_sync/async` 返回签名保持 `(assets, summary)`，`summary["alive_probe_assets"]` 仍统计成功探测总数。新增 `tests/test_asset_verification_enrich.py` 覆盖同主机回填消重、跨主机保留、裸域名 best probe 选择、回填后 `_asset_layer == confirmed`、无探测结果 noop；关键回归与全量测试均通过。
+- 流程修复（只改文档 + 记忆，未动 Python 代码，测试基线不变）：明确“**生成报告 / asset_map.html 默认必跑 AI 资产分类链路**”。根因是 `generate_report` 不传 `classification_path` 时代码只走确定性归属兜底，只分「本校资产 / 第三方」两组，出不来业务架构分类（认证 / OA / VPN / 教务 / 支付 / 邮件 …），用户会以为“分类没了”。已把 CLAUDE.md §2.0 第 5 步、§2.1 第 6.0 步、§2.4 检查表里的资产分类从“可选”提升为“默认必跑”（仅用户明确“纯采集 / 不要分类 / 快速出报告”才跳过；不得用“没说要分类”当跳过借口），并写入记忆 `report-default-with-classification`。已用重庆移通学院 `cqytxy.edu.cn` 最新 full 采集结果实跑完整链路验证：`asset_classification`(AI) -> `validate_asset_classification`(valid) -> `save_asset_classification` -> `generate_report(带 classification_path)`，`asset_map.html` 恢复 11 个业务类目（门户 / 认证 / VPN / OA / 教务 / 院系 / 支付 / 邮件 / API / 基础设施·真实IP / 噪音）+ 第三方旁站侧栏，未单列资产由代码归入“本校资产（兜底）”不丢失。
+- 修复 `asset_map.html` 渲染器口径冲突（`agents/report_agent/asset_map_renderer.py`）：把"可达性"与"业务高价值"两个维度拆开。`STATUS_META` 由原 high/ok/risk/noise 四态改为与 `report.md`（`_layer_assets`）同源的三层可达性 `ok=✅已确认可达 / pending=🟡待验证 / noise=⛔低质量`；`_asset_status` 直接映射 layer（删除 `_looks_risky`，不再把"是 VPN/admin"误判为"当前不可达"，不再把待验证默认涂成 high）；新增 `_map_asset` 给每个资产加独立 `highValue` 字段（来自 `is_high_value`/`_is_high_value`），高价值清单与卡片 ⭐ 角标均改用该字段、与可达性正交；第三方/旁站归属（`ownership in {third_party, unrelated}`）的资产从类目卡片移除、只在右侧侧栏出现，侧栏状态也统一走 `_asset_status`，消除"同一资产卡片 ok / 侧栏 noise"矛盾；`_asset_desc` 修匹配顺序——`infrastructure` 类目整体返回"真实IP"、"财务/支付"提到 SSO 前（修"统一支付平台"被误判 SSO）、`api` 类目返回"API"（修被判"管理端口"），JS `kindOrder` 增加"API"。已用重庆 `cqytxy.edu.cn` 样本重新生成验证：状态集合仅 `{ok,pending,noise}`、WebVPN 组为 🟡待验证、支付平台 desc=财务、API desc=API、真实IP 段 desc 统一、第三方仅在侧栏且状态一致。`tests/test_asset_map_renderer.py` 断言已同步三层模型。**注意：report-agent MCP 是常驻进程，改动后需重启该 server 才会生效；本次重庆报告是用本地新进程 `generate_report_from_collect_result` 重新生成覆盖的。**
+- Markdown 报告渲染已精简：`osint_ai/ai/report_writer.py` 删除第 3/4/5 节资产表与第 6 节高价值入口中的 `verified_by`、`confidence` 列，保留“来源”；第 4/5 节新增“原因”列并复用 `_reachability_analysis` 的原因部分，第 4 节在有分类 JSON 时新增“业务类目”列；删除原 `5.1 不可达与受限资产分析`，后续建议缩为 3 条；`report.md` 的“资产架构图”不再额外生成 Mermaid 或内联 HTML，只链接同目录 `asset_map.html`，完整图形由 report-agent 同步生成的单文件 HTML 承担。已用 `output/collect_agent/full_results/lygtc.edu.cn_2026-06-02_180007.json` + `output/report_agent/classifications/lygtc.edu.cn/latest.json` 生成 `output/report_agent/report_link_check/reports/lygtc.edu.cn/lygtc.edu.cn_2026-06-02_180007/report.md` 与同目录 `asset_map.html` 验证：`report.md` 包含 `[打开资产架构图 asset_map.html](asset_map.html)`，无 Mermaid / 无内联架构图 HTML，`asset_map.html` 正常生成。
+- report-agent 新增“AI 资产语义分类 + 资产架构图”能力：新增 prompt-only skill `agents/report_agent/skills/asset_classification/`，代码不调 LLM，只消费 skill JSON；新增 `validate_asset_classification` 确定性校验器并暴露到 report-agent MCP；新增 `save_asset_classification` 写入 `output/report_agent/classifications/<target>/`；`generate_report` 支持可选 `classification_path`；报告在有合法分类 JSON 时输出“资产语义分类(AI)”表、待验证资产 AI 语义原因列、分组 Mermaid“资产架构图”，分类无效时使用确定性弱分类兜底，未传分类时保持旧报告形态。`generate_report` 现在还会同步生成单文件 `asset_map.html` 网络资产测绘架构图（数据在顶部 `const data`，纯 HTML/CSS/JS，无外部依赖），返回 `paths.asset_map` 与 `paths.latest_asset_map`；report-agent 的报告列表/读取工具已允许 `.html`。`asset_map.html` 底部高价值清单按 `本校/本单位资产` 与 `第三方/旁站·非本单位` 分组，资产后只写 `VPN` / `SSO` / `OA` / `真实IP` 等业务种类并按种类排序，不再把归属词写到资产后。项目根新增通用 Skill `asset-mapping-viz/`，用于把任意目标资产列表转成 data JSON 并套用 `assets/template.html` 生成离线 HTML 可视化，规则拆在 `references/`。
 - 新增 AI 输出确定性校验层：`osint_ai/ai/ai_output_validation.py`，为每类 AI/skill 产物提供统一签名 `validate_xxx(obj) -> list[str]`（空=合法）的纯函数校验器，目的是“让 AI 稳定输出结构化结果”——代码不调 LLM，提供确定性纠错信号供 agent 自检重生成、失败回退。已覆盖：`validate_query_syntax`/`validate_query_tasks`（query 字符串引号/括号配对、平台字段名白名单、scope 绑定、size≤100；zerozone domain 裸值豁免 scope 强制）、`validate_target_profile`、`validate_query_intents`（每 intent 必含非空 scope、score 6 维∈[0,1]）、`validate_learning_profile`、`validate_alias_map`（confidence∈[0,1]、canonical 可为 null）。**已硬接入安全边界**：`strategy_bridge.validate_strategy_tasks` 现在在结构校验之上追加 `validate_query_tasks`，AI 漏引号/缺 scope/未知字段/越界 size 的 query 在入队前必被拦下并触发兜底。其余 4 个 validator 已暴露为 MCP 自检工具（strategy_server：`validate_target_profile` / `validate_query_intents`；learning_server：`validate_learning_profile`；memory_server：`validate_alias_map`），均返回 `{valid, errors}` 供 agent 输出后自检、不过则按 errors 重生成。注意 query 校验同时接入了**两份** strategy_bridge：workflow 走 `osint_ai/ai/strategy_bridge.py`，MCP 走 `agents/strategy_agent/strategy_bridge.py`，两份的 `validate_strategy_tasks` 都追加了 `validate_query_tasks`，并有集成测试锁住防漂移。新增 `tests/test_ai_output_validation.py`（35 用例）。
 - 后置验证提速：`asset_verification.py` 的 `verify_assets_sync` / `verify_assets_async` 把逐 host 串行的 DNS + real_ip 改为按 `probe_workers` 并发（sync 用 `ThreadPoolExecutor`，async 用 `asyncio.to_thread` + `gather`），并新增 `_verify_one_host` / `_accumulate_host_results`，按 hosts 原始顺序聚合，`summary` 计数与资产顺序保持确定。`real_ip.analyze_real_ip` 新增 `precomputed_dns` 参数，复用本轮已查的 DNS 结果，避免对同一 host 二次 `dns_lookup`（不可达目标上会白烧一次超时）；传 `None` 时保持原行为。验证总耗时从“去重后唯一 host 数 × 单 host 串行超时之和”降为“约 ceil(host 数 / probe_workers) 批的最慢者”。未改采集语义、可信度判定、策略与超时配置。
 - `main` 已快进覆盖原功能分支内容，并推送到 GitHub。
@@ -44,31 +51,33 @@
   - `tests/test_query_builder.py` 中补充 zerozone 方言和动态默认源测试
   - `tests/test_strategy_library.py` 中补充配置 key 后包含 zerozone 的模板展开测试
 
-## 动态默认源策略
+## 动态源策略
 
-动态默认源策略是“策略生成阶段的默认采集源选择规则”，不是业务策略，也不是安全策略。
+动态源策略是“策略生成阶段的采集源选择与意图拆分规则”，不是业务策略，也不是安全策略。
 
 规则如下：
 
 ```text
-当前运行进程读不到 ZEROZONE_KEY_ID 和奇安信鹰图 / Hunter key -> 默认双源：fofa + quake
-当前运行进程能读到 ZEROZONE_KEY_ID -> 在基础双源上追加 zerozone
-当前运行进程能读到奇安信鹰图 / Hunter key -> 在基础双源上追加 hunter
-两个 key 都存在 -> 默认四源：fofa + quake + zerozone + hunter
+基础测绘意图 -> fofa + quake
+当前运行进程能读到 ZEROZONE_KEY_ID -> 追加 0.zone 组织关联 / 攻击面意图
+当前运行进程能读到奇安信鹰图 / Hunter key -> 追加 hunter 国内补充测绘意图
+full mode 调度顺序 -> fofa / quake / zerozone 先跑，hunter 后跑
 ```
 
 为什么这样设计：
 
 - FOFA 和 Quake 是基础默认源，始终保留。
-- 零零信安需要 `ZEROZONE_KEY_ID`；没有密钥时生成 zerozone 任务只会被跳过，产生无效任务和噪音。
+- 零零信安需要 `ZEROZONE_KEY_ID`；0.zone 不复用 FOFA/Quake 测绘意图，而是单独生成组织关联 / 攻击面查询。
 - 奇安信鹰图 / Hunter 需要 key；优先读取 `QIANXIN_HUNTER_API_KEY`，兼容 `QAX_HUNTER_API_KEY` / `QIANXIN_HUNTER_KEY`。没有密钥时生成 hunter 任务只会被跳过，产生无效任务和噪音。
-- 有密钥时自动加入 zerozone，提高资产覆盖面。
-- 有 Hunter 密钥时自动加入 hunter，提高资产覆盖面。
+- 有 `ZEROZONE_KEY_ID` 时自动加入 0.zone，提高组织关联召回。
+- 有 Hunter 密钥时自动加入 hunter，作为国内补充源。
 - 没密钥时自动回落到双源，保持采集稳定。
 
 影响范围：
 
 - `query_builder.default_intent_collectors()`
+- `query_builder.expand_zerozone_org_intents()`
+- `query_builder.hunter_intent_collectors()`
 - `query_builder.expand_intent(..., collectors=None)`
 - `query_builder.expand_intents(..., collectors=None)`
 - 意图模板渲染后的默认任务展开
@@ -100,7 +109,7 @@
 .venv\Scripts\python.exe -m compileall agents apps osint_ai osint_mcp runtime scripts tests main.py -q
 ```
 
-快速验证动态默认源：
+快速验证动态源：
 
 ```powershell
 python -c "from agents.strategy_agent.strategy_generator import generate_tasks; print([t['collector'] for t in generate_tasks('example.com')])"
@@ -108,10 +117,10 @@ python -c "from agents.strategy_agent.strategy_generator import generate_tasks; 
 
 期望结果：
 
-- 未配置 `ZEROZONE_KEY_ID`：`['fofa', 'quake']`
-- 已配置 `ZEROZONE_KEY_ID`：`['fofa', 'quake', 'zerozone']`
-- 已配置奇安信鹰图 / Hunter key：`['fofa', 'quake', 'hunter']`
-- 两者都配置：`['fofa', 'quake', 'zerozone', 'hunter']`
+- 未配置可选 key：`['fofa', 'quake']`
+- 已配置 `ZEROZONE_KEY_ID`：结果包含 `zerozone`，且 zerozone 任务带 `source_role=organization_attack_surface`
+- 已配置奇安信鹰图 / Hunter key：结果包含 `hunter`
+- 两者都配置：结果包含 `fofa / quake / zerozone / hunter`，full mode 中 Hunter 在第二阶段调度
 
 ## 核心约束
 

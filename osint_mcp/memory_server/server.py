@@ -54,9 +54,9 @@ def hints_from_lesson_data(lessons: list[dict[str, Any]], limit: int = 10) -> di
     return mcp_tools.hints_from_lesson_data(lessons=lessons, limit=limit)
 
 
-@mcp.tool(description="读取某个目标类型的策略特征库文件。指令示例：调用 get_feature_store，参数 {\"target_category\": \"education\"}。")
-def get_feature_store(target_type: str | None = None, target_category: str | None = None) -> dict[str, Any]:
-    return mcp_tools.get_feature_store(target_type=target_type, target_category=target_category)
+@mcp.tool(description="读取某个目标类型的策略特征库文件。默认只返回通用主库（status==active），候选缓冲不返回以省 token；需全量审计传 include_candidates=true。指令示例：调用 get_feature_store，参数 {\"target_category\": \"education\"}。")
+def get_feature_store(target_type: str | None = None, target_category: str | None = None, include_candidates: bool = False) -> dict[str, Any]:
+    return mcp_tools.get_feature_store(target_type=target_type, target_category=target_category, include_candidates=include_candidates)
 
 
 @mcp.tool(description="列出本地所有分类策略特征库文件。指令示例：调用 list_feature_stores，参数 {}。")

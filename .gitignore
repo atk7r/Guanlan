@@ -38,6 +38,9 @@ cache/
 # strategies/ 现在只放种类模板（已入库）；生成的迭代策略写入 output/（已被 output/ 规则忽略）。
 profiles/
 examples/
+# asset-mapping-viz Skill 的数据规范样例属于源码，必须入库，豁免上面的通配 examples/ 规则
+!asset-mapping-viz/examples/
+!asset-mapping-viz/examples/**
 edu.txt
 targets*.txt
 targets*.csv
@@ -47,6 +50,8 @@ targets*.json
 
 # Generated package artifacts
 dist/
+# 资产测绘 HTML 产物只应生成在 output/<target>/；根目录这个是误落的临时产物
+/network_asset_map.html
 
 # Secrets
 .env

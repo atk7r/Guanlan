@@ -19,11 +19,14 @@ class StrategyGeneratorTests(unittest.TestCase):
         self.assertTrue(all(task["priority"] == "high" for task in tasks))
 
     @patch.dict("os.environ", {"ZEROZONE_KEY_ID": "demo-key", "QIANXIN_HUNTER_API_KEY": ""})
-    def test_generate_tasks_includes_zerozone_when_key_configured(self) -> None:
+    def test_generate_tasks_includes_zerozone_org_queries_when_key_configured(self) -> None:
         tasks = generate_tasks("example.com")
 
-        self.assertEqual([task["collector"] for task in tasks], ["fofa", "quake", "zerozone"])
-        self.assertEqual([task["query"] for task in tasks], ['domain="example.com"', 'domain:"example.com"', "example.com"])
+        self.assertEqual([task["collector"] for task in tasks[:3]], ["fofa", "quake", "zerozone"])
+        self.assertEqual(tasks[0]["query"], 'domain="example.com"')
+        self.assertEqual(tasks[1]["query"], 'domain:"example.com"')
+        self.assertIn("example.com", [task["query"] for task in tasks if task["collector"] == "zerozone"])
+        self.assertTrue(all(task.get("source_role") == "organization_attack_surface" for task in tasks if task["collector"] == "zerozone"))
 
     @patch.dict("os.environ", {"ZEROZONE_KEY_ID": "demo-key", "QIANXIN_HUNTER_API_KEY": ""})
     def test_generate_strategy_query_intents_follow_generated_tasks(self) -> None:
@@ -34,7 +37,7 @@ class StrategyGeneratorTests(unittest.TestCase):
             intent["platform_mapping"][0]["collector"]
             for intent in strategy["query_intents"]
         ]
-        self.assertEqual(task_collectors, ["fofa", "quake", "zerozone"])
+        self.assertEqual(task_collectors[:3], ["fofa", "quake", "zerozone"])
         self.assertEqual(mapping_collectors, task_collectors)
 
     @patch.dict("os.environ", {"ZEROZONE_KEY_ID": "", "QIANXIN_HUNTER_API_KEY": "demo-key"})

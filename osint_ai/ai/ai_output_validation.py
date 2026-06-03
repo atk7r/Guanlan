@@ -231,6 +231,19 @@ def _check_forbidden_fields(obj: dict[str, Any], label: str, errors: list[str]) 
             errors.append(f"{label} has forbidden field: {key}")
 
 
+def _check_forbidden_fields_recursive(obj: Any, label: str, errors: list[str]) -> None:
+    """递归检查 AI 产物中是否出现禁止字段名。"""
+    if isinstance(obj, dict):
+        for key, value in obj.items():
+            child_label = f"{label}.{key}"
+            if str(key).lower() in FORBIDDEN_TASK_FIELDS:
+                errors.append(f"{label} has forbidden field: {key}")
+            _check_forbidden_fields_recursive(value, child_label, errors)
+    elif isinstance(obj, list):
+        for index, item in enumerate(obj):
+            _check_forbidden_fields_recursive(item, f"{label}[{index}]", errors)
+
+
 # ---------------------------------------------------------------------------
 # target_intelligence -> target_profile
 # ---------------------------------------------------------------------------
@@ -264,6 +277,132 @@ def validate_target_profile(profile: Any) -> list[str]:
             errors.append(f"target_profile.{field_name} must be an array")
     if "confidence" in profile:
         errors.extend(_check_unit_interval("target_profile.confidence", profile["confidence"]))
+    return errors
+
+
+# ---------------------------------------------------------------------------
+# asset_classification -> report semantic classification
+# ---------------------------------------------------------------------------
+_OWNERSHIP_VALUES = {"core", "secondary", "third_party", "unrelated"}
+
+
+def validate_asset_classification(classification: Any) -> list[str]:
+    """校验 asset_classification skill 输出。
+
+    只做结构、枚举、范围、引用关系和禁止字段检查；不判断分类语义是否正确。
+    """
+    if not isinstance(classification, dict):
+        return ["asset_classification must be an object"]
+    errors: list[str] = []
+    _check_forbidden_fields_recursive(classification, "asset_classification", errors)
+
+    categories = classification.get("categories")
+    assets = classification.get("assets")
+    architecture = classification.get("architecture")
+    sidestations = classification.get("sidestations", [])
+
+    if not isinstance(categories, list):
+        errors.append("asset_classification.categories must be an array")
+        categories = []
+    if not isinstance(assets, list):
+        errors.append("asset_classification.assets must be an array")
+        assets = []
+    if not isinstance(architecture, dict):
+        errors.append("asset_classification.architecture must be an object")
+        architecture = {}
+    if not isinstance(sidestations, list):
+        errors.append("asset_classification.sidestations must be an array")
+
+    category_ids: set[str] = set()
+    for index, category in enumerate(categories):
+        label = f"asset_classification.categories[{index}]"
+        if not isinstance(category, dict):
+            errors.append(f"{label} must be an object")
+            continue
+        cid = category.get("id")
+        if not isinstance(cid, str) or not cid.strip():
+            errors.append(f"{label}.id must be a non-empty string")
+        elif cid in category_ids:
+            errors.append(f"{label}.id must be unique: {cid}")
+        else:
+            category_ids.add(cid)
+        if "name" in category and not isinstance(category.get("name"), str):
+            errors.append(f"{label}.name must be a string")
+        if "is_high_value" in category and not isinstance(category.get("is_high_value"), bool):
+            errors.append(f"{label}.is_high_value must be a boolean")
+        if "members" in category and not isinstance(category.get("members"), list):
+            errors.append(f"{label}.members must be an array")
+        if "rationale" in category and not isinstance(category.get("rationale"), str):
+            errors.append(f"{label}.rationale must be a string")
+
+    asset_values: set[str] = set()
+    for index, asset in enumerate(assets):
+        label = f"asset_classification.assets[{index}]"
+        if not isinstance(asset, dict):
+            errors.append(f"{label} must be an object")
+            continue
+        value = asset.get("asset")
+        if not isinstance(value, str) or not value.strip():
+            errors.append(f"{label}.asset must be a non-empty string")
+        else:
+            asset_values.add(value)
+        category_id = asset.get("category_id")
+        if not isinstance(category_id, str) or not category_id:
+            errors.append(f"{label}.category_id must be a non-empty string")
+        elif category_id not in category_ids:
+            errors.append(f"{label}.category_id references unknown category: {category_id}")
+        ownership = asset.get("ownership")
+        if ownership not in _OWNERSHIP_VALUES:
+            errors.append(f"{label}.ownership must be one of {sorted(_OWNERSHIP_VALUES)}")
+        if "is_high_value" in asset and not isinstance(asset.get("is_high_value"), bool):
+            errors.append(f"{label}.is_high_value must be a boolean")
+        if "confidence" in asset:
+            errors.extend(_check_unit_interval(f"{label}.confidence", asset["confidence"]))
+        else:
+            errors.append(f"{label}.confidence is required")
+        if "reason" in asset and not isinstance(asset.get("reason"), str):
+            errors.append(f"{label}.reason must be a string")
+
+    nodes = architecture.get("nodes") if isinstance(architecture, dict) else []
+    edges = architecture.get("edges") if isinstance(architecture, dict) else []
+    if not isinstance(nodes, list):
+        errors.append("asset_classification.architecture.nodes must be an array")
+        nodes = []
+    if not isinstance(edges, list):
+        errors.append("asset_classification.architecture.edges must be an array")
+        edges = []
+
+    node_ids: set[str] = set()
+    for index, node in enumerate(nodes):
+        label = f"asset_classification.architecture.nodes[{index}]"
+        if not isinstance(node, dict):
+            errors.append(f"{label} must be an object")
+            continue
+        node_id = node.get("id")
+        if not isinstance(node_id, str) or not node_id.strip():
+            errors.append(f"{label}.id must be a non-empty string")
+        elif node_id in node_ids:
+            errors.append(f"{label}.id must be unique: {node_id}")
+        else:
+            node_ids.add(node_id)
+        if "label" in node and not isinstance(node.get("label"), str):
+            errors.append(f"{label}.label must be a string")
+        if "type" in node and not isinstance(node.get("type"), str):
+            errors.append(f"{label}.type must be a string")
+
+    valid_refs = set(node_ids) | {f"asset:{asset}" for asset in asset_values}
+    for index, edge in enumerate(edges):
+        label = f"asset_classification.architecture.edges[{index}]"
+        if not isinstance(edge, dict):
+            errors.append(f"{label} must be an object")
+            continue
+        for endpoint in ("from", "to"):
+            ref = edge.get(endpoint)
+            if not isinstance(ref, str) or not ref:
+                errors.append(f"{label}.{endpoint} must be a non-empty string")
+            elif ref not in valid_refs:
+                errors.append(f"{label}.{endpoint} references unknown node or asset: {ref}")
+
     return errors
 
 

@@ -12,17 +12,27 @@ from osint_mcp.report_server import tools as mcp_tools
 mcp = FastMCP("report-agent-mcp", json_response=True)
 
 
-@mcp.tool(description="读取 collect_agent 主结果 JSON，并生成 report_agent 报告输出。指令示例：调用 generate_report，参数 {\"input_path\": \"output/collect_agent/full_results/example_2026-05-27_192424.json\"}。")
-def generate_report(input_path: str) -> dict[str, Any]:
-    return mcp_tools.generate_report(input_path=input_path)
+@mcp.tool(description="读取 collect_agent 主结果 JSON，并生成 report_agent 报告输出；可选传入已校验并保存的资产语义分类 JSON 路径。")
+def generate_report(input_path: str, classification_path: str | None = None) -> dict[str, Any]:
+    return mcp_tools.generate_report(input_path=input_path, classification_path=classification_path)
 
 
-@mcp.tool(description="列出 report_agent 已生成的 Markdown 报告。指令示例：调用 list_reports，参数 {\"limit\": 10}。")
+@mcp.tool(description="确定性校验 asset_classification skill 输出，返回 {valid, errors}，不调用 LLM。")
+def validate_asset_classification(classification: dict[str, Any]) -> dict[str, Any]:
+    return mcp_tools.validate_asset_classification_object(classification=classification)
+
+
+@mcp.tool(description="校验并保存资产语义分类 JSON 到 output/report_agent/<target>/classification.json（覆盖，不留历史）。")
+def save_asset_classification(target: str, classification: dict[str, Any], run_id: str | None = None) -> dict[str, Any]:
+    return mcp_tools.save_asset_classification(target=target, classification=classification, run_id=run_id)
+
+
+@mcp.tool(description="列出 report_agent 已生成的 Markdown / HTML 报告。指令示例：调用 list_reports，参数 {\"limit\": 10}。")
 def list_reports(limit: int = 20) -> dict[str, Any]:
     return mcp_tools.list_reports(limit=limit)
 
 
-@mcp.tool(description="读取 report_agent 输出的 Markdown 报告或 summary JSON。指令示例：调用 read_report，参数 {\"path\": \"output/report_agent/reports/example/report.md\"}。")
+@mcp.tool(description="读取 report_agent 输出的 Markdown 报告或 summary JSON。指令示例：调用 read_report，参数 {\"path\": \"output/report_agent/example.com/report.md\"}。")
 def read_report(path: str) -> dict[str, str]:
     return mcp_tools.read_report(path=path)
 

@@ -245,6 +245,7 @@ def probe_target_with_failure(
         tls_error=tls_error,
         confidence=0.9 if 200 <= int(status_code) < 400 else 0.65,
         metadata={
+            "probe_origin": target,
             "status_code": status_code,
             "title": title,
             "server": clean_text(response.headers.get("server")),
@@ -376,6 +377,7 @@ async def async_probe_target_with_failure(
         tls_error=tls_error,
         confidence=0.9 if 200 <= int(response.status_code) < 400 else 0.65,
         metadata={
+            "probe_origin": target,
             "status_code": response.status_code,
             "title": title,
             "server": clean_text(response.headers.get("server")),

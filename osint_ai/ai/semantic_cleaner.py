@@ -111,7 +111,7 @@ def asset_quality_score(asset: Asset) -> float:
         score += 0.15
     if _has_third_party_source(sources) and "alive_probe" in sources:
         score += 0.20
-    if asset.source in {"fofa", "quake"} and len(sources) == 1:
+    if asset.source in {"fofa", "quake", "zerozone", "hunter"} and len(sources) == 1:
         score -= 0.15
 
     if tls_error == "san_mismatch":
@@ -140,6 +140,8 @@ def asset_quality_score(asset: Asset) -> float:
         score = min(score, 0.70)
         if not is_waf and (status_code in {403, 404} or not title):
             score = min(score, 0.39)
+    if asset.source in {"zerozone", "hunter"} and len(sources) == 1:
+        score = min(score, 0.69)
     if tls_error == "san_mismatch":
         score = min(score, 0.50)
 
@@ -221,7 +223,7 @@ def _has_third_party_source(sources: set[str]) -> bool:
 def _needs_verification(asset: Asset) -> bool:
     sources = _source_set(asset)
     is_waf, _ = _detect_waf(asset)
-    return is_waf or (asset.source in {"fofa", "quake"} and len(sources) == 1)
+    return is_waf or (asset.source in {"fofa", "quake", "zerozone", "hunter"} and len(sources) == 1)
 
 
 def _tls_error(asset: Asset) -> str | None:

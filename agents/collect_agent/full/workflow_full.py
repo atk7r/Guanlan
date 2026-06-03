@@ -21,6 +21,7 @@ from osint_ai.config import Settings
 from osint_ai.dispatcher import async_dispatch_tasks
 from osint_ai.error_log import ErrorRecorder
 from osint_ai.schemas import Asset
+from osint_ai.worker_pool import ExecutionSummary
 
 
 SCHEMA_VERSION = "1.0"
@@ -38,7 +39,7 @@ def run_full_workflow(args: argparse.Namespace, environment_summary: dict[str, A
     memory_writer = MemoryResultWriter()
     errors = ErrorRecorder()
     settings = Settings.from_mode("full")
-    summary = asyncio.run(async_dispatch_tasks(query_tasks, settings=settings, writer=memory_writer, errors=errors))
+    summary = asyncio.run(_dispatch_query_phases(query_tasks, settings=settings, writer=memory_writer, errors=errors))
     verification_assets, verification_summary = asyncio.run(verify_assets_async(memory_writer.assets, settings))
 
     current_assets: List[Asset] = clean_assets([*memory_writer.assets, *verification_assets])[: settings.max_assets]
@@ -66,6 +67,27 @@ def run_full_workflow(args: argparse.Namespace, environment_summary: dict[str, A
     }
     _write_json(result_path, payload)
     return payload | {"paths": {"collect_result": result_path.as_posix()}}
+
+
+async def _dispatch_query_phases(
+    query_tasks: list[dict[str, Any]],
+    settings: Settings,
+    writer: MemoryResultWriter,
+    errors: ErrorRecorder,
+) -> ExecutionSummary:
+    """Run FOFA/Quake/0.zone first, then optional Hunter as domestic supplement."""
+    primary_tasks = [task for task in query_tasks if str(task.get("collector") or "").lower() != "hunter"]
+    hunter_tasks = [task for task in query_tasks if str(task.get("collector") or "").lower() == "hunter"]
+    total = ExecutionSummary()
+    for phase_tasks in (primary_tasks, hunter_tasks):
+        if not phase_tasks:
+            continue
+        summary = await async_dispatch_tasks(phase_tasks, settings=settings, writer=writer, errors=errors)
+        total.success_tasks += summary.success_tasks
+        total.failed_tasks += summary.failed_tasks
+        total.skipped_tasks += summary.skipped_tasks
+        total.total_tasks += summary.total_tasks
+    return total
 
 
 def _load_tasks(args: argparse.Namespace, target: str) -> list[dict[str, Any]]:

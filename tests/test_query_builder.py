@@ -169,19 +169,19 @@ class ExpandIntentTests(unittest.TestCase):
         self.assertEqual([t["collector"] for t in tasks], ["fofa", "quake"])
 
     @patch.dict("os.environ", {"ZEROZONE_KEY_ID": "demo-key"})
-    def test_default_includes_zerozone_when_key_configured(self) -> None:
+    def test_default_does_not_include_zerozone_when_key_configured(self) -> None:
         tasks = qb.expand_intent({"filters": {"domain": "a.com"}})
-        self.assertEqual([t["collector"] for t in tasks], ["fofa", "quake", "zerozone"])
+        self.assertEqual([t["collector"] for t in tasks], ["fofa", "quake"])
 
     @patch.dict("os.environ", {"QIANXIN_HUNTER_API_KEY": "demo-key"})
-    def test_default_includes_hunter_when_key_configured(self) -> None:
+    def test_default_does_not_include_hunter_when_key_configured(self) -> None:
         tasks = qb.expand_intent({"filters": {"domain": "a.com"}})
-        self.assertEqual([t["collector"] for t in tasks], ["fofa", "quake", "hunter"])
+        self.assertEqual([t["collector"] for t in tasks], ["fofa", "quake"])
 
     @patch.dict("os.environ", {"ZEROZONE_KEY_ID": "demo-zone", "QIANXIN_HUNTER_API_KEY": "demo-hunter"})
-    def test_default_includes_zerozone_and_hunter_when_both_keys_configured(self) -> None:
+    def test_default_stays_primary_mapping_when_optional_keys_configured(self) -> None:
         tasks = qb.expand_intent({"filters": {"domain": "a.com"}})
-        self.assertEqual([t["collector"] for t in tasks], ["fofa", "quake", "zerozone", "hunter"])
+        self.assertEqual([t["collector"] for t in tasks], ["fofa", "quake"])
 
     def test_carries_size_priority_and_purpose(self) -> None:
         intent = {
@@ -215,6 +215,26 @@ class ExpandIntentTests(unittest.TestCase):
         tasks = qb.expand_intent({"filters": {"domain": "a.com"}}, collectors=["hunter"])
         self.assertEqual(tasks[0]["collector"], "hunter")
         self.assertEqual(tasks[0]["query"], 'domain="a.com"')
+
+    @patch.dict("os.environ", {"ZEROZONE_KEY_ID": "demo-key"})
+    def test_zerozone_org_intents_expand_separately(self) -> None:
+        tasks = qb.expand_zerozone_org_intents(
+            [
+                {
+                    "purpose": "组织攻击面",
+                    "filters": {
+                        "domain": "a.com",
+                        "org": "Example Inc",
+                        "title_any": ["SSO"],
+                    },
+                }
+            ]
+        )
+        self.assertTrue(tasks)
+        self.assertEqual({task["collector"] for task in tasks}, {"zerozone"})
+        self.assertIn("a.com", [task["query"] for task in tasks])
+        self.assertIn("Example Inc", [task["query"] for task in tasks])
+        self.assertTrue(all(task["source_role"] == "organization_attack_surface" for task in tasks))
 
     def test_expand_intents_flattens_all(self) -> None:
         intents = [

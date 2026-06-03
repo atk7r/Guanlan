@@ -10,19 +10,20 @@ from __future__ import annotations
 from typing import Dict, List
 
 from agents.strategy_agent.schemas import validate_tasks
-from osint_ai.collectors.query_builder import expand_intent
+from osint_ai.collectors.query_builder import build_zerozone_org_tasks, expand_intent, hunter_intent_collectors
 
 
 def generate_tasks(target: str, size: int = 100) -> List[Dict[str, object]]:
     """Generate baseline mapping-platform query tasks with deterministic rules."""
     target = target.strip().lower().rstrip(".")
-    tasks: List[Dict[str, object]] = expand_intent(
-        {
-            "filters": {"domain": target},
-            "size": size,
-            "priority": "high",
-        }
-    )
+    intent = {
+        "filters": {"domain": target},
+        "size": size,
+        "priority": "high",
+    }
+    tasks: List[Dict[str, object]] = expand_intent(intent)
+    tasks.extend(build_zerozone_org_tasks(root_domain=target, size=size))
+    tasks.extend(expand_intent(intent, collectors=hunter_intent_collectors()))
     errors = validate_tasks(tasks)
     if errors:
         raise ValueError("; ".join(errors))
