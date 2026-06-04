@@ -65,29 +65,6 @@ TLS_REASONS: dict[str, tuple[str, str]] = {
 }
 
 
-HIGH_VALUE_KEYWORDS = (
-    "login",
-    "sso",
-    "cas",
-    "auth",
-    "admin",
-    "vpn",
-    "oa",
-    "portal",
-    "api",
-    "groupware",
-    "统一认证",
-    "身份认证",
-    "认证",
-    "登录",
-    "管理",
-    "系统",
-    "集团ware",
-    "集团",
-    "图书馆",
-)
-
-
 def write_markdown_report(
     assets: Iterable[Asset],
     output_path: str,
@@ -105,6 +82,7 @@ def write_markdown_report(
     layers = _layer_assets(items)
     classification_payload, classification_note = _load_classification_or_fallback(items, target, classification, classification_path)
     category_lookup = _classification_category_lookup(classification_payload)
+    high_value_lookup = _high_value_lookup(classification_payload)
     error_items = _dedupe_errors(list(errors or []))
     task_items = list(tasks or [])
     output = Path(output_path)
@@ -143,7 +121,7 @@ def write_markdown_report(
         )
     )
     lines.extend(_asset_table("## 5. 低质量资产", layers["low"], reachability_reason=True))
-    lines.extend(_high_value_section(layers["confirmed"]))
+    lines.extend(_high_value_section(layers["confirmed"], high_value_lookup))
     lines.extend(_classification_sections(classification_payload, classification_note, layers))
     lines.extend(_error_section(error_items, task_items))
     lines.extend(
@@ -238,8 +216,23 @@ def _asset_table(
     return lines
 
 
-def _high_value_section(items: list[Asset]) -> list[str]:
-    high_value = [item for item in items if _is_high_value(item)]
+def _high_value_lookup(payload: dict[str, Any] | None) -> dict[str, bool]:
+    """从分类结果计算高价值查找表：is_high_value 且归属非第三方/无关才算高价值。"""
+    lookup: dict[str, bool] = {}
+    for item in (payload or {}).get("assets", []):
+        if not isinstance(item, dict):
+            continue
+        key = _asset_hostport(item.get("asset"))
+        if not key:
+            continue
+        ownership = str(item.get("ownership") or "")
+        lookup[key] = bool(item.get("is_high_value")) and ownership not in {"third_party", "unrelated"}
+    return lookup
+
+
+def _high_value_section(items: list[Asset], high_value_lookup: dict[str, bool] | None = None) -> list[str]:
+    lookup = high_value_lookup or {}
+    high_value = [item for item in items if lookup.get(_asset_hostport(item.asset))]
     lines = [
         "## 6. 高价值入口",
         "",
@@ -414,8 +407,8 @@ def _merge_classification_with_fallback(
         members = category.setdefault("members", [])
         if isinstance(members, list) and asset.asset not in members:
             members.append(asset.asset)
-        high = _is_high_value(asset)
-        category["is_high_value"] = bool(category.get("is_high_value") or high)
+        high = False  # 兜底不臆断高价值，高价值仅由 AI 分类判定
+        category["is_high_value"] = bool(category.get("is_high_value"))
         assets_list.append(
             {
                 "asset": asset.asset,
@@ -519,10 +512,10 @@ def _fallback_classification(items: list[Asset], target: str | None) -> dict[str
     assets: list[dict[str, Any]] = []
     for item in items:
         category_id, ownership = _fallback_category(item, root)
-        high = _is_high_value(item)
+        high = False  # 兜底不臆断高价值，高价值仅由 AI 分类判定
         categories_by_id = {category["id"]: category for category in categories}
         categories_by_id[category_id]["members"].append(item.asset)
-        categories_by_id[category_id]["is_high_value"] = bool(categories_by_id[category_id]["is_high_value"] or high)
+        categories_by_id[category_id]["is_high_value"] = bool(categories_by_id[category_id]["is_high_value"])
         assets.append(
             {
                 "asset": item.asset,
@@ -560,6 +553,14 @@ def _fallback_classification(items: list[Asset], target: str | None) -> dict[str
     }
 
 
+def _is_cdn_asset(asset: Asset) -> bool:
+    """是否带 CDN/WAF 特征；cloud 不算（可能是真实主机）。"""
+    cdn_type = str((asset.metadata or {}).get("cdn_type") or "").lower()
+    if cdn_type in {"cdn", "waf"}:
+        return True
+    return any(str(tag).lower() == "cdn" for tag in asset.tags)
+
+
 def _fallback_category(asset: Asset, root: str) -> tuple[str, str]:
     if "噪音资产" in asset.tags or _asset_layer(asset) == "low":
         return "noise", "unrelated"
@@ -567,6 +568,9 @@ def _fallback_category(asset: Asset, root: str) -> tuple[str, str]:
     if root and (host == root or host.endswith(f".{root}")):
         return "core_assets", "core"
     if asset.asset_type == "ip":
+        # CDN/WAF 节点 IP 不算本单位核心资产，归第三方
+        if _is_cdn_asset(asset):
+            return "third_party", "third_party"
         return "core_assets", "secondary"
     return "third_party", "third_party"
 
@@ -660,11 +664,6 @@ def _is_waf(asset: Asset) -> bool:
 def _meaningful_title(title: str) -> bool:
     lowered = title.lower()
     return bool(title) and lowered not in {"403 forbidden", "404 not found", "forbidden", "not found", "error"}
-
-
-def _is_high_value(asset: Asset) -> bool:
-    text = f"{asset.asset} {clean_text((asset.metadata or {}).get('title'))} {' '.join(asset.tags)}".lower()
-    return any(keyword.lower() in text for keyword in HIGH_VALUE_KEYWORDS)
 
 
 def _dedupe_errors(errors: list[ErrorRecord]) -> list[ErrorRecord]:

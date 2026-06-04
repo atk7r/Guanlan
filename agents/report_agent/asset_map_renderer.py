@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from osint_ai.ai.report_writer import _fallback_classification, _is_high_value, _layer_assets, _load_classification_or_fallback
+from osint_ai.ai.report_writer import _fallback_classification, _layer_assets, _load_classification_or_fallback
 from osint_ai.schemas import Asset
 from osint_ai.text_utils import clean_text
 
@@ -117,7 +117,7 @@ def _map_asset(
         "value": value,
         "status": _asset_status(classified, asset, layer_by_asset),
         "desc": _asset_desc(classified, category_title, asset),
-        "highValue": bool(classified.get("is_high_value")) or (asset is not None and _is_high_value(asset)),
+        "highValue": bool(classified.get("is_high_value")) and str(classified.get("ownership") or "") not in {"third_party", "unrelated"},
     }
 
 

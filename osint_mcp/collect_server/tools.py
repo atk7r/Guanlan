@@ -335,6 +335,7 @@ def _sanitize_environment(summary: dict[str, Any]) -> dict[str, Any]:
         "python_version",
         "venv",
         "httpx_installed",
+        "httpx_cli_available",
         "output_writable",
         "fofa_configured",
         "quake_configured",

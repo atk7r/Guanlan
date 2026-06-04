@@ -1,0 +1,103 @@
+"""去重阶段：按 canonical_key 合并归一后的 Asset。
+
+规则（纯客观合并，不判语义/可达）：
+- 集合字段并集去重；
+- 标量字段相同去重、不同保留（升级为 {值:[源]} 并记入 conflicts）；
+- sources 并集；sources_raw 按源归档（每源列表追加）；
+- first_seen 取 min、last_seen 取 max、confidence 取 max。
+"""
+
+from __future__ import annotations
+
+from typing import Any, Dict, List
+
+from osint_ai.schemas import Asset
+
+
+# 集合型派生字段：并集去重
+SET_FIELDS = {
+    "products", "product_types", "product_catalogs", "product_vendors",
+    "favicon_hash", "cname", "dns_a", "cert_sans", "page_types", "image_tags", "tags",
+}
+# 分组键 / 单独处理，不当标量（last_seen 由 Asset.last_seen 取 max，不当冲突）
+SKIP_FIELDS = {"canonical_key", "host", "sources", "last_seen"}
+
+
+def _union(target: List[Any], values: Any) -> None:
+    items = values if isinstance(values, list) else [values]
+    for item in items:
+        if item not in target:
+            target.append(item)
+
+
+def _merge_group(key: str, group: List[Asset]) -> Asset:
+    primary = max(group, key=lambda a: a.confidence)
+    set_acc: Dict[str, List[Any]] = {field: [] for field in SET_FIELDS}
+    scalar_acc: Dict[str, Dict[Any, List[str]]] = {}
+    sources: List[str] = []
+    sources_raw: Dict[str, List[Any]] = {}
+    first_seen = primary.first_seen
+    last_seen = primary.last_seen
+    confidence = 0.0
+    tags: List[Any] = []
+
+    for asset in group:
+        source = asset.source
+        if source not in sources:
+            sources.append(source)
+        for src, records in (asset.raw or {}).get("sources_raw", {}).items():
+            sources_raw.setdefault(src, []).extend(records if isinstance(records, list) else [records])
+        _union(tags, list(asset.tags or []))
+        first_seen = min(first_seen, asset.first_seen)
+        last_seen = max(last_seen, asset.last_seen)
+        confidence = max(confidence, asset.confidence)
+
+        for field, value in (asset.metadata or {}).items():
+            if field in SKIP_FIELDS:
+                continue
+            if field in SET_FIELDS:
+                _union(set_acc.setdefault(field, []), value)
+            else:
+                if value in (None, "", [], {}):
+                    continue
+                bucket = scalar_acc.setdefault(field, {})
+                bucket.setdefault(value, [])
+                if source not in bucket[value]:
+                    bucket[value].append(source)
+
+    metadata: Dict[str, Any] = {"canonical_key": key, "host": (primary.metadata or {}).get("host")}
+    conflicts: List[str] = []
+    for field, values in scalar_acc.items():
+        if len(values) == 1:
+            metadata[field] = next(iter(values))
+        else:
+            metadata[field] = {str(val): srcs for val, srcs in values.items()}
+            conflicts.append(field)
+    for field, items in set_acc.items():
+        if items:
+            metadata[field] = items
+    metadata["sources"] = sources
+    if conflicts:
+        metadata["conflicts"] = sorted(conflicts)
+
+    return Asset(
+        asset=primary.asset,
+        asset_type=primary.asset_type,
+        source=primary.source,
+        raw={"sources_raw": sources_raw},
+        tags=tags,
+        confidence=confidence,
+        source_confidence=primary.source_confidence,
+        first_seen=first_seen,
+        last_seen=last_seen,
+        metadata=metadata,
+    )
+
+
+def merge_normalized_assets(assets: List[Asset]) -> List[Asset]:
+    """按 canonical_key 分组合并，返回去重后的 Asset 列表（按 key 排序，确定性）。"""
+    groups: Dict[str, List[Asset]] = {}
+    for asset in assets:
+        key = (asset.metadata or {}).get("canonical_key") or asset.normalized_key()
+        groups.setdefault(key, []).append(asset)
+    return [_merge_group(key, groups[key]) for key in sorted(groups)]

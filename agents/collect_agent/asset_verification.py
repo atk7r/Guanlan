@@ -12,9 +12,11 @@ import ipaddress
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 
-from osint_ai.collectors.alive_probe import alive_probe_with_failures, async_alive_probe_with_failures
+from osint_ai.collectors.cdn_bypass import cdn_bypass
 from osint_ai.collectors.dns import dns_lookup
+from osint_ai.collectors.httpx_probe import httpx_probe
 from osint_ai.collectors.real_ip import analyze_real_ip
+from osint_ai.collectors.service_probe import is_web_port, service_probe_targets
 from osint_ai.config import Settings
 from osint_ai.schemas import Asset
 
@@ -30,6 +32,8 @@ _PROBE_EVIDENCE_FIELDS = (
     "favicon_hash",
     "content_type",
     "tls",
+    "cdn_type",
+    "cdn_name",
 )
 
 
@@ -68,13 +72,13 @@ def _accumulate_host_results(
 
 def verify_assets_sync(assets: list[Asset], settings: Settings) -> tuple[list[Asset], dict[str, int]]:
     hosts = _unique_hosts(assets)
-    probe_targets = _unique_probe_targets(assets)
+    web_targets, service_pairs = _split_probe_targets(assets)
     verification_assets: list[Asset] = []
     summary = {
         "input_assets": len(assets),
         "dns_targets": 0,
         "real_ip_targets": 0,
-        "alive_probe_targets": len(probe_targets),
+        "alive_probe_targets": len(web_targets) + len(service_pairs),
         "dns_assets": 0,
         "real_ip_assets": 0,
         "alive_probe_assets": 0,
@@ -84,14 +88,14 @@ def verify_assets_sync(assets: list[Asset], settings: Settings) -> tuple[list[As
         with ThreadPoolExecutor(max_workers=workers) as executor:
             host_results = list(executor.map(lambda host: _verify_one_host(host, settings), hosts))
         _accumulate_host_results(host_results, verification_assets, summary)
-    if probe_targets:
-        alive_assets, probe_failures = alive_probe_with_failures(probe_targets, settings=settings)
-    else:
-        alive_assets, probe_failures = [], {}
+    alive_assets, probe_failures = _run_probes_sync(web_targets, service_pairs, settings)
     summary["alive_probe_assets"] = len(alive_assets)
-    _mark_attempted(assets, hosts, probe_targets, probe_failures)
+    _mark_attempted(assets, hosts, [], probe_failures)
     consumed = _enrich_origins_with_probes(assets, alive_assets)
     verification_assets.extend(probe for probe in alive_assets if id(probe) not in consumed)
+    bypass_assets = cdn_bypass(alive_assets, _real_ip_assets(verification_assets), settings)
+    summary["cdn_bypass_assets"] = len(bypass_assets)
+    verification_assets.extend(bypass_assets)
     summary["alive_probe_failures"] = len(probe_failures)
     summary["unreachable_reasons"] = _reason_breakdown(probe_failures)
     return verification_assets, summary
@@ -99,13 +103,13 @@ def verify_assets_sync(assets: list[Asset], settings: Settings) -> tuple[list[As
 
 async def verify_assets_async(assets: list[Asset], settings: Settings) -> tuple[list[Asset], dict[str, int]]:
     hosts = _unique_hosts(assets)
-    probe_targets = _unique_probe_targets(assets)
+    web_targets, service_pairs = _split_probe_targets(assets)
     verification_assets: list[Asset] = []
     summary = {
         "input_assets": len(assets),
         "dns_targets": 0,
         "real_ip_targets": 0,
-        "alive_probe_targets": len(probe_targets),
+        "alive_probe_targets": len(web_targets) + len(service_pairs),
         "dns_assets": 0,
         "real_ip_assets": 0,
         "alive_probe_assets": 0,
@@ -115,20 +119,16 @@ async def verify_assets_async(assets: list[Asset], settings: Settings) -> tuple[
             *[asyncio.to_thread(_verify_one_host, host, settings) for host in hosts]
         )
         _accumulate_host_results(list(host_results), verification_assets, summary)
-    if probe_targets:
-        alive_assets, probe_failures = await async_alive_probe_with_failures(
-            probe_targets,
-            settings=settings,
-            timeout=min(settings.timeout, 5.0),
-            retry=0,
-            backoff=settings.default_backoff,
-        )
-    else:
-        alive_assets, probe_failures = [], {}
+    alive_assets, probe_failures = await _run_probes_async(web_targets, service_pairs, settings)
     summary["alive_probe_assets"] = len(alive_assets)
-    _mark_attempted(assets, hosts, probe_targets, probe_failures)
+    _mark_attempted(assets, hosts, [], probe_failures)
     consumed = _enrich_origins_with_probes(assets, alive_assets)
     verification_assets.extend(probe for probe in alive_assets if id(probe) not in consumed)
+    bypass_assets = await asyncio.to_thread(
+        cdn_bypass, alive_assets, _real_ip_assets(verification_assets), settings
+    )
+    summary["cdn_bypass_assets"] = len(bypass_assets)
+    verification_assets.extend(bypass_assets)
     summary["alive_probe_failures"] = len(probe_failures)
     summary["unreachable_reasons"] = _reason_breakdown(probe_failures)
     return verification_assets, summary
@@ -211,6 +211,11 @@ def _enrich_origins_with_probes(assets: list[Asset], alive_assets: list[Asset]) 
     return consumed
 
 
+def _real_ip_assets(verification_assets: list[Asset]) -> list[Asset]:
+    """从已聚合的验证资产中筛出 real_ip 资产，供 CDN 绕过取候选真实 IP。"""
+    return [asset for asset in verification_assets if asset.source == "real_ip"]
+
+
 def _unique_hosts(assets: list[Asset]) -> list[str]:
     seen: set[str] = set()
     hosts: list[str] = []
@@ -223,18 +228,6 @@ def _unique_hosts(assets: list[Asset]) -> list[str]:
     return hosts
 
 
-def _unique_probe_targets(assets: list[Asset]) -> list[str]:
-    seen: set[str] = set()
-    targets: list[str] = []
-    for asset in assets:
-        for target in _probe_targets_for_asset(asset):
-            if target in seen:
-                continue
-            seen.add(target)
-            targets.append(target)
-    return targets
-
-
 def _host_for_asset(asset: Asset) -> str:
     value = str(asset.asset or "").strip()
     if not value:
@@ -244,27 +237,112 @@ def _host_for_asset(asset: Asset) -> str:
     return value.split("/", 1)[0].split(":", 1)[0].lower()
 
 
-def _probe_targets_for_asset(asset: Asset) -> list[str]:
+def _port_in_value(value: str) -> str:
+    """从 host:port 形式的资产值里提取端口；无端口返回空。"""
+    tail = value.split("/", 1)[0]
+    if tail.count(":") == 1:
+        candidate = tail.rsplit(":", 1)[1]
+        if candidate.isdigit():
+            return candidate
+    return ""
+
+
+def _probe_plan_for_asset(asset: Asset) -> list[tuple[str, object]]:
+    """生成探测计划：[("web", url)] 或 [("service", (host, port))]。
+
+    一律用去端口的干净 host 拼接，避免对已含端口的资产值重复拼端口（如 :443:443）；
+    非 web 端口（邮件等）走 service 探测，不再用 http 探活造成误判。
+    """
     value = str(asset.asset or "").strip()
     if not value:
         return []
     if value.startswith(("http://", "https://")):
-        return [value]
+        return [("web", value)]
     if asset.asset_type not in {"domain", "ip", "service", "unknown"}:
+        return []
+    host = _host_for_asset(asset)
+    if not host:
         return []
     metadata = asset.metadata or {}
     raw = asset.raw or {}
-    port = str(metadata.get("port") or raw.get("port") or "").strip()
+    port = str(metadata.get("port") or raw.get("port") or _port_in_value(value) or "").strip()
     protocol = str(metadata.get("protocol") or raw.get("protocol") or "").strip().lower()
     if protocol in {"http", "https"}:
-        return [f"{protocol}://{_host_with_port(value, port, protocol)}"]
-    if port == "443":
-        return [f"https://{_host_with_port(value, port, 'https')}"]
-    if port == "80":
-        return [f"http://{_host_with_port(value, port, 'http')}"]
-    if port:
-        return [f"http://{value}:{port}"]
-    return [f"https://{value}", f"http://{value}"]
+        return [("web", f"{protocol}://{_host_with_port(host, port, protocol)}")]
+    if port.isdigit():
+        port_int = int(port)
+        if is_web_port(port_int):
+            scheme = "https" if port_int in {443, 8443} else "http"
+            return [("web", f"{scheme}://{_host_with_port(host, port, scheme)}")]
+        return [("service", (host, port_int))]
+    return [("web", f"https://{host}"), ("web", f"http://{host}")]
+
+
+def _target_str(kind: str, target: object) -> str:
+    if kind == "service":
+        host, port = target  # type: ignore[misc]
+        return f"{host}:{port}"
+    return str(target)
+
+
+def _probe_targets_for_asset(asset: Asset) -> list[str]:
+    return [_target_str(kind, target) for kind, target in _probe_plan_for_asset(asset)]
+
+
+def _split_probe_targets(assets: list[Asset]) -> tuple[list[str], list[tuple[str, int]]]:
+    """把资产拆成 web 探测目标(url) 与非 web 服务目标((host, port))，各自去重。"""
+    web: list[str] = []
+    service: list[tuple[str, int]] = []
+    seen_web: set[str] = set()
+    seen_service: set[str] = set()
+    for asset in assets:
+        for kind, target in _probe_plan_for_asset(asset):
+            if kind == "web":
+                url = str(target)
+                if url not in seen_web:
+                    seen_web.add(url)
+                    web.append(url)
+            else:
+                host, port = target  # type: ignore[misc]
+                key = f"{host}:{port}"
+                if key not in seen_service:
+                    seen_service.add(key)
+                    service.append((host, port))
+    return web, service
+
+
+def _run_probes_sync(
+    web_targets: list[str], service_pairs: list[tuple[str, int]], settings: Settings
+) -> tuple[list[Asset], dict[str, dict]]:
+    assets: list[Asset] = []
+    failures: dict[str, dict] = {}
+    if web_targets:
+        web_assets, web_failures = httpx_probe(web_targets, settings=settings)
+        assets.extend(web_assets)
+        failures.update(web_failures)
+    if service_pairs:
+        svc_assets, svc_failures = service_probe_targets(service_pairs, timeout=min(settings.timeout, 5.0))
+        assets.extend(svc_assets)
+        failures.update(svc_failures)
+    return assets, failures
+
+
+async def _run_probes_async(
+    web_targets: list[str], service_pairs: list[tuple[str, int]], settings: Settings
+) -> tuple[list[Asset], dict[str, dict]]:
+    assets: list[Asset] = []
+    failures: dict[str, dict] = {}
+    if web_targets:
+        web_assets, web_failures = await asyncio.to_thread(httpx_probe, web_targets, settings)
+        assets.extend(web_assets)
+        failures.update(web_failures)
+    if service_pairs:
+        svc_assets, svc_failures = await asyncio.to_thread(
+            service_probe_targets, service_pairs, min(settings.timeout, 5.0)
+        )
+        assets.extend(svc_assets)
+        failures.update(svc_failures)
+    return assets, failures
 
 
 def _host_with_port(value: str, port: str, protocol: str) -> str:

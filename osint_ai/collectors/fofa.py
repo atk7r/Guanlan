@@ -15,9 +15,13 @@ from urllib import parse, request
 from urllib.error import HTTPError, URLError
 
 from osint_ai.config import Settings
+from osint_ai.normalizers.base import truncate_record
 from osint_ai.rate_limiter import retry_async
 from osint_ai.schemas import Asset
 from osint_ai.text_utils import clean_text, decode_bytes
+
+# 当前 FOFA 解析按固定 6 字段解包；source_record 按此对齐成字段名 dict
+_FOFA_PARSE_FIELDS = ["host", "ip", "port", "protocol", "title", "server"]
 
 
 logger = logging.getLogger(__name__)
@@ -82,7 +86,8 @@ def fofa_search(query: str, size: int = 100, settings: Settings | None = None) -
                 asset=asset_value,
                 asset_type=asset_type,
                 source="fofa",
-                raw={"query": query, "ip": ip, "port": port, "protocol": protocol},
+                raw={"query": query, "ip": ip, "port": port, "protocol": protocol,
+                     "source_record": truncate_record(dict(zip(_FOFA_PARSE_FIELDS, row)))},
                 confidence=0.8,
                 metadata={"title": clean_text(title), "server": clean_text(server), "ip": ip, "port": port, "protocol": protocol},
             )
@@ -109,7 +114,8 @@ def _parse_fofa_results(data: Dict[str, Any], query: str) -> List[Asset]:
                 asset=asset_value,
                 asset_type=asset_type,
                 source="fofa",
-                raw={"query": query, "ip": ip, "port": port, "protocol": protocol},
+                raw={"query": query, "ip": ip, "port": port, "protocol": protocol,
+                     "source_record": truncate_record(dict(zip(_FOFA_PARSE_FIELDS, row)))},
                 confidence=0.8,
                 metadata={"title": clean_text(title), "server": clean_text(server), "ip": ip, "port": port, "protocol": protocol},
             )

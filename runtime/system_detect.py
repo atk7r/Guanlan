@@ -28,6 +28,7 @@ def detect_environment() -> dict[str, Any]:
         "python_version": _python_version(),
         "venv": _is_venv(),
         "httpx_installed": importlib.util.find_spec("httpx") is not None,
+        "httpx_cli_available": _httpx_cli_available(),
         "output_writable": _path_writable(OUTPUT_DIR),
         "fofa_configured": bool(os.getenv("FOFA_EMAIL") and os.getenv("FOFA_KEY")),
         "quake_configured": bool(os.getenv("QUAKE_TOKEN")),
@@ -36,6 +37,17 @@ def detect_environment() -> dict[str, Any]:
     }
     summary["validation"] = validate_environment(summary)
     return summary
+
+
+def _httpx_cli_available() -> bool:
+    """检测 pd httpx CLI（ProjectDiscovery，区别于 Python httpx 库）。
+
+    路径取环境变量 HTTPX_PD_PATH，默认 pdhttpx；缺失不致命，仅供降级提示。
+    """
+    import shutil
+
+    bin_path = os.environ.get("HTTPX_PD_PATH") or "pdhttpx"
+    return bool(shutil.which(bin_path)) or os.path.isfile(bin_path)
 
 
 def utc_now() -> str:

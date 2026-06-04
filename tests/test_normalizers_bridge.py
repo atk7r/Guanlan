@@ -1,0 +1,73 @@
+"""影子接入桥单测：旧 Asset -> 归一 + 去重，验证多源合并与去重键。"""
+
+import unittest
+
+from osint_ai.normalizers.bridge import normalize_legacy_assets
+from osint_ai.schemas import Asset
+
+
+def legacy(source, asset, **meta):
+    return Asset(asset=asset, asset_type="url", source=source, raw={}, metadata=meta)
+
+
+class BridgeTest(unittest.TestCase):
+    def test_multi_source_legacy_merge(self):
+        a = legacy("fofa", "https://www.x.edu", ip="1.2.3.4", port=443, title="门户", server="nginx")
+        b = legacy("quake", "https://www.x.edu", ip="1.2.3.4", port=443, title="认证", component=["shiro"])
+        out = normalize_legacy_assets([a, b])
+        self.assertEqual(len(out), 1)
+        m = out[0].metadata
+        self.assertEqual(m["canonical_key"], "www.x.edu")
+        self.assertIn("title", m["conflicts"])  # 门户 vs 认证
+        self.assertEqual(sorted(m["sources"]), ["fofa", "quake"])
+        self.assertIn("shiro", m.get("products", []))
+
+    def test_web_port_dedup_and_nonweb_split(self):
+        a = legacy("fofa", "x.edu", port=443)
+        b = legacy("fofa", "x.edu", port=80)
+        c = legacy("quake", "x.edu", port=8080)
+        out = normalize_legacy_assets([a, b, c])
+        keys = sorted(o.metadata["canonical_key"] for o in out)
+        self.assertEqual(keys, ["x.edu", "x.edu:8080"])
+
+    def test_legacy_metadata_preserved_in_sources_raw(self):
+        a = legacy("zerozone", "1.2.3.4", port=443, title="主站", beian="苏ICP备1号")
+        out = normalize_legacy_assets([a])
+        self.assertEqual(out[0].metadata["icp"], "苏ICP备1号")
+        raw = out[0].raw["sources_raw"]["zerozone"][0]
+        self.assertEqual(raw["legacy_metadata"]["beian"], "苏ICP备1号")
+
+    def test_source_record_uses_platform_normalizer(self):
+        # 带平台原始 record -> per-platform normalizer，取 record 的全字段(不是 legacy metadata)
+        quake_rec = {"ip": "1.1.1.1", "port": 443,
+                     "service": {"name": "http/ssl",
+                                 "http": {"host": "a.edu", "title": "登录",
+                                          "icp": {"main_licence": {"unit": "X大学"}}}}}
+        a = Asset(asset="https://a.edu", asset_type="url", source="quake",
+                  raw={"source_record": quake_rec}, metadata={"title": "旧值"})
+        out = normalize_legacy_assets([a])
+        m = out[0].metadata
+        self.assertEqual(m["owner_unit"], "X大学")          # 来自平台 record
+        self.assertEqual(m["title"], "登录")
+        self.assertIn("service", out[0].raw["sources_raw"]["quake"][0])  # 平台全字段
+
+    def test_merged_sources_records_mined(self):
+        fofa_rec = {"host": "https://a.edu", "ip": "1.1.1.1", "port": "443", "title": "门户"}
+        quake_rec = {"ip": "1.1.1.1", "port": 443,
+                     "service": {"name": "http/ssl", "http": {"host": "a.edu", "title": "认证"}}}
+        a = Asset(asset="https://a.edu", asset_type="url", source="quake",
+                  raw={"source_record": quake_rec,
+                       "merged_sources": [{"source": "fofa", "raw": {"source_record": fofa_rec}}]},
+                  metadata={})
+        out = normalize_legacy_assets([a])
+        self.assertEqual(len(out), 1)
+        m = out[0].metadata
+        self.assertEqual(sorted(m["sources"]), ["fofa", "quake"])
+        self.assertIn("title", m["conflicts"])
+
+    def test_empty(self):
+        self.assertEqual(normalize_legacy_assets([]), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

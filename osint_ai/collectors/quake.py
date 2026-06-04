@@ -14,6 +14,7 @@ from urllib import request
 from urllib.error import HTTPError, URLError
 
 from osint_ai.config import Settings
+from osint_ai.normalizers.base import truncate_record
 from osint_ai.rate_limiter import retry_async
 from osint_ai.schemas import Asset
 from osint_ai.text_utils import clean_value, decode_bytes
@@ -85,10 +86,12 @@ def quake_search(query: str, size: int = 100, start: int = 0, settings: Settings
                     asset=str(url),
                     asset_type="url",
                     source="quake",
-                    raw={"query": query, "host": host, "port": port},
+                    raw={"query": query, "host": host, "port": port, "source_record": truncate_record(row)},
                     confidence=0.8,
                     metadata=clean_value(
                         {
+                            "port": port,
+                            "protocol": service.get("name"),
                             "title": http.get("title"),
                             "status_code": http.get("status_code"),
                             "server": (http.get("headers") or {}).get("server") if isinstance(http.get("headers"), dict) else None,
@@ -106,9 +109,9 @@ def quake_search(query: str, size: int = 100, start: int = 0, settings: Settings
                     asset=str(host),
                     asset_type="ip" if str(host).replace(".", "").isdigit() else "domain",
                     source="quake",
-                    raw={"query": query, "port": port},
+                    raw={"query": query, "port": port, "source_record": truncate_record(row)},
                     confidence=0.7,
-                    metadata={"port": port},
+                    metadata={"port": port, "protocol": service.get("name")},
                 )
             )
     return assets
@@ -137,10 +140,12 @@ def _parse_quake_results(data: Dict[str, Any], query: str) -> List[Asset]:
                     asset=str(url),
                     asset_type="url",
                     source="quake",
-                    raw={"query": query, "host": host, "port": port},
+                    raw={"query": query, "host": host, "port": port, "source_record": truncate_record(row)},
                     confidence=0.8,
                     metadata=clean_value(
                         {
+                            "port": port,
+                            "protocol": service.get("name"),
                             "title": http.get("title"),
                             "status_code": http.get("status_code"),
                             "server": (http.get("headers") or {}).get("server") if isinstance(http.get("headers"), dict) else None,
@@ -158,9 +163,9 @@ def _parse_quake_results(data: Dict[str, Any], query: str) -> List[Asset]:
                     asset=str(host),
                     asset_type="ip" if str(host).replace(".", "").isdigit() else "domain",
                     source="quake",
-                    raw={"query": query, "port": port},
+                    raw={"query": query, "port": port, "source_record": truncate_record(row)},
                     confidence=0.7,
-                    metadata={"port": port},
+                    metadata={"port": port, "protocol": service.get("name")},
                 )
             )
     return assets

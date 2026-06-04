@@ -19,6 +19,7 @@ from urllib.parse import urlparse
 
 from osint_ai.config import Settings
 from osint_ai.rate_limiter import retry_async
+from osint_ai.normalizers.base import truncate_record
 from osint_ai.schemas import Asset
 from osint_ai.text_utils import clean_text, clean_value, decode_bytes
 
@@ -158,6 +159,7 @@ def _parse_zerozone_results(data: Dict[str, Any], query: str, query_type: str = 
                     "query_type": query_type,
                     "id": item.get("_id") or row.get("_id"),
                     "sort": row.get("sort"),
+                    "source_record": truncate_record(item),
                 },
                 confidence=0.76,
                 metadata=_metadata(item),

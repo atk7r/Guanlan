@@ -16,6 +16,7 @@ from urllib.parse import urlparse
 from agents.collect_agent.asset_verification import query_tasks_only, verify_assets_sync
 from agents.collect_agent.dev.query_benchmark import select_dev_queries
 from osint_ai.ai.semantic_cleaner import clean_assets
+from osint_ai.normalizers.bridge import normalize_legacy_assets
 from osint_ai.collectors.alive_probe import inspect_tls_certificate, probe_target
 from osint_ai.ai.strategy_bridge import load_ai_strategy, validate_strategy_tasks
 from osint_ai.ai.strategy_generator import generate_tasks
@@ -69,6 +70,7 @@ def run_dev_workflow(args: argparse.Namespace, environment_summary: dict[str, An
         },
         "skipped_modules": skipped_modules,
         "assets": [asset.to_dict() for asset in current_assets],
+        "normalized_assets": [asset.to_dict() for asset in normalize_legacy_assets(current_assets)],
         "tls_summary": tls_summary,
         "verification_summary": verification_summary,
         "errors": [record.__dict__ for record in errors.records],
@@ -218,6 +220,9 @@ def _confirm_assets_concurrently(
             except concurrent.futures.TimeoutError:
                 future.cancel()
                 confirmed = _dead_confirmation(asset, "probe_timeout")
+            except Exception as exc:  # noqa: BLE001
+                # 单个资产探活异常（如 RemoteDisconnected）降级为不可达，不中断整轮采集
+                confirmed = _dead_confirmation(asset, f"probe_error:{exc.__class__.__name__}")
             confirmed_assets[asset_index - 1] = confirmed
             _progress(
                 progress,

@@ -73,10 +73,21 @@ class HelperTests(unittest.TestCase):
         self.assertFalse(rw._meaningful_title(""))
         self.assertTrue(rw._meaningful_title("统一身份认证"))
 
-    def test_is_high_value(self) -> None:
-        self.assertTrue(rw._is_high_value(_confirmed_sso()))
-        plain = _asset(asset="https://www.x.edu.cn", metadata={"title": "首页"})
-        self.assertFalse(rw._is_high_value(plain))
+    def test_high_value_lookup_respects_ownership(self) -> None:
+        payload = {
+            "assets": [
+                {"asset": "sso.x.edu", "is_high_value": True, "ownership": "core"},
+                {"asset": "cnki.x.edu", "is_high_value": True, "ownership": "third_party"},
+                {"asset": "www.x.edu", "is_high_value": False, "ownership": "core"},
+            ]
+        }
+        lookup = rw._high_value_lookup(payload)
+        # AI 标高价值且归属本单位 -> 高价值
+        self.assertTrue(lookup[rw._asset_hostport("sso.x.edu")])
+        # 第三方即使 AI 标高价值也被 ownership 否决
+        self.assertFalse(lookup[rw._asset_hostport("cnki.x.edu")])
+        # AI 未标高价值 -> 非高价值
+        self.assertFalse(lookup[rw._asset_hostport("www.x.edu")])
 
 
 class LayerAssetsTests(unittest.TestCase):

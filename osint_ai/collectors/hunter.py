@@ -16,6 +16,7 @@ from typing import Any, Dict, List
 from urllib.parse import urlparse
 
 from osint_ai.config import Settings
+from osint_ai.normalizers.base import truncate_record
 from osint_ai.proxy import httpx_proxy_for
 from osint_ai.rate_limiter import retry_async
 from osint_ai.schemas import Asset
@@ -204,6 +205,7 @@ def _parse_hunter_results(data: Dict[str, Any], query: str) -> List[Asset]:
                     "ip": row.get("ip"),
                     "port": row.get("port"),
                     "protocol": row.get("protocol"),
+                    "source_record": truncate_record(row),
                 },
                 confidence=0.76,
                 metadata=_metadata(row),

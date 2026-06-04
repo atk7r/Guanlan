@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import http.client
 import logging
 import re
 import socket
@@ -204,7 +205,7 @@ def probe_target_with_failure(
         tls_error = _tls_error_from_exception(exc)
         try:
             response, redirects = _open_url(url, headers, settings.timeout, verify_tls=False)
-        except (HTTPError, URLError, TimeoutError, ssl.SSLError) as fallback_exc:
+        except (HTTPError, URLError, TimeoutError, ssl.SSLError, http.client.HTTPException, ConnectionError) as fallback_exc:
             logger.info("存活探测失败 %s：%s", target, fallback_exc.__class__.__name__)
             return None, classify_probe_failure(fallback_exc)
     except (URLError, TimeoutError) as exc:
@@ -213,7 +214,7 @@ def probe_target_with_failure(
             tls_error = _tls_error_from_exception(exc)
             try:
                 response, redirects = _open_url(url, headers, settings.timeout, verify_tls=False)
-            except (HTTPError, URLError, TimeoutError, ssl.SSLError) as fallback_exc:
+            except (HTTPError, URLError, TimeoutError, ssl.SSLError, http.client.HTTPException, ConnectionError) as fallback_exc:
                 logger.info("存活探测失败 %s：%s", target, fallback_exc.__class__.__name__)
                 return None, classify_probe_failure(fallback_exc)
         elif url.startswith("https://"):
@@ -226,6 +227,9 @@ def probe_target_with_failure(
         else:
             logger.info("存活探测失败 %s：%s", target, exc.__class__.__name__)
             return None, classify_probe_failure(exc)
+    except (http.client.HTTPException, ConnectionError) as exc:
+        logger.info("存活探测失败 %s：%s", target, exc.__class__.__name__)
+        return None, classify_probe_failure(exc)
 
     body = response.read(1024 * 1024)
     content_type = response.headers.get("content-type", "")
