@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from osint_ai.ai.report_writer import _fallback_classification, _layer_assets, _load_classification_or_fallback
+from osint_ai.normalizers.bridge import assets_for_report
 from osint_ai.schemas import Asset
 from osint_ai.text_utils import clean_text
 
@@ -31,7 +32,7 @@ def render_asset_map_html(
     classification: dict[str, Any] | None = None,
 ) -> Path:
     """根据 collect payload 和可选 AI 分类渲染单文件 HTML 架构图。"""
-    assets = [Asset.from_dict(item) for item in payload.get("assets", []) if isinstance(item, dict)]
+    assets = assets_for_report(payload)
     target = str(payload.get("target") or "unknown")
     classification_payload, _ = _load_classification_or_fallback(assets, target, classification, classification_path)
     if classification_payload is None:

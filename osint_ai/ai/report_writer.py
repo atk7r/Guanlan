@@ -149,6 +149,10 @@ def _layer_assets(items: list[Asset]) -> dict[str, list[Asset]]:
 
 
 def _asset_layer(asset: Asset) -> str:
+    # normalized_assets 已带 bridge 回填的确定性可达性，直接采用；旧 assets 回退逐字段判定
+    reach = (asset.metadata or {}).get("reachability")
+    if reach in {"confirmed", "pending", "low"}:
+        return reach
     status = _status(asset)
     title = clean_text((asset.metadata or {}).get("title"))
     tls_error = _tls_error(asset)

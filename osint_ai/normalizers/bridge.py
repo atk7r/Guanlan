@@ -176,3 +176,16 @@ def normalize_legacy_assets(assets: List[Asset]) -> List[Asset]:
     merged = merge_normalized_assets(normalized)
     _backfill_reachability(merged, assets)
     return merged
+
+
+def assets_for_report(payload: Dict[str, Any]) -> List[Asset]:
+    """report 消费入口：新 collect JSON（有 normalized_assets 标志）从 assets 实时重算
+    normalized（去重 + 全字段 + 最新 reachability），旧 collect JSON 回退原始 assets。
+
+    不直接读 collect JSON 里的 normalized_assets 快照——它是采集时固化的，normalizer
+    逻辑演进后会过时；从 assets（带 source_record）实时重算保证与最新逻辑一致。
+    """
+    raw = [Asset.from_dict(item) for item in payload.get("assets", []) if isinstance(item, dict)]
+    if raw and payload.get("normalized_assets") is not None:
+        return normalize_legacy_assets(raw)
+    return raw

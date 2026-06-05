@@ -7,6 +7,7 @@ from typing import Any
 
 from osint_ai.ai.report_writer import write_markdown_report
 from osint_ai.error_log import ErrorRecord
+from osint_ai.normalizers.bridge import assets_for_report
 from osint_ai.schemas import Asset
 
 
@@ -17,7 +18,8 @@ def render_markdown(
     classification_path: str | Path | None = None,
 ) -> Path:
     """把 collect_result payload 渲染成正式 Markdown 报告。"""
-    assets = [Asset.from_dict(item) for item in payload.get("assets", []) if isinstance(item, dict)]
+    # 新 collect JSON 从 assets 实时重算 normalized（去重+全字段+可达性），旧 JSON 回退 assets
+    assets = assets_for_report(payload)
     strategy_summary = payload.get("strategy_summary") if isinstance(payload.get("strategy_summary"), dict) else {}
     summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
     verification_summary = payload.get("verification_summary") if isinstance(payload.get("verification_summary"), dict) else summary.get("verification_summary")
