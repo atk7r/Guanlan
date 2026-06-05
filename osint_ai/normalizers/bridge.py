@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
-from osint_ai.normalizers.base import build_normalized_asset
+from osint_ai.normalizers.base import build_normalized_asset, canonical_key, clean_host, normalize_port
 from osint_ai.normalizers.fofa import normalize_fofa_record
 from osint_ai.normalizers.hunter import normalize_hunter
 from osint_ai.normalizers.merge import merge_normalized_assets
@@ -78,12 +78,85 @@ def _platform_records(asset: Asset) -> List[tuple]:
     return out
 
 
+_MEANINGLESS_TITLES = {"403 forbidden", "404 not found", "error", "forbidden", "not found", ""}
+
+
+def _legacy_sources(asset: Asset) -> set:
+    srcs = {asset.source}
+    for item in (asset.raw or {}).get("merged_sources") or []:
+        if isinstance(item, dict) and item.get("source"):
+            srcs.add(str(item["source"]))
+    return srcs
+
+
+def _meaningful(title: Any) -> bool:
+    text = str(title or "").strip().lower()
+    return len(text) >= 2 and text not in _MEANINGLESS_TITLES
+
+
+def _reachability(status: Any, title: Any, tags: List[str], has_alive_probe: bool, tls_error: Any) -> str:
+    """与 report._asset_layer 同源的可达性三层（确定性）。"""
+    try:
+        code = int(status) if status not in (None, "") else None
+    except (TypeError, ValueError):
+        code = None
+    tagstr = " ".join(tags or [])
+    if has_alive_probe and code in (200, 302, 401) and _meaningful(title):
+        return "confirmed"
+    if code == 404 or (code == 403 and "WAF" not in tagstr) or tls_error == "san_mismatch" or "噪音资产" in (tags or []):
+        return "low"
+    return "pending"
+
+
+def _reachability_index(legacy: List[Asset]) -> Dict[str, Dict[str, Any]]:
+    """从旧 assets(含探活回填)建 canonical_key -> 探活信息(优先 alive_probe 命中条目)。"""
+    idx: Dict[str, Dict[str, Any]] = {}
+    for asset in legacy:
+        meta = asset.metadata or {}
+        host = clean_host(asset.asset) or str(meta.get("ip") or "")
+        key = canonical_key(host, normalize_port(meta.get("port")))
+        has_ap = "alive_probe" in _legacy_sources(asset)
+        info = {
+            "status_code": meta.get("status_code"),
+            "title": meta.get("title"),
+            "tags": list(asset.tags or []),
+            "has_alive_probe": has_ap,
+            "tls_error": asset.tls_error or meta.get("tls_error"),
+        }
+        cur = idx.get(key)
+        if cur is None or (has_ap and not cur["has_alive_probe"]):
+            idx[key] = info
+    return idx
+
+
+def _backfill_reachability(merged: List[Asset], legacy: List[Asset]) -> None:
+    """把探活结果按 canonical_key 回填进 normalized：status/title + reachability + alive_probe 来源。"""
+    idx = _reachability_index(legacy)
+    for asset in merged:
+        meta = asset.metadata
+        info = idx.get(meta.get("canonical_key"))
+        if info is None:
+            meta["reachability"] = "pending"
+            continue
+        if info["has_alive_probe"]:
+            # 仅探活结果才回填/覆盖 status/title（非探活的 legacy 值不覆盖平台 record）
+            if info["status_code"] not in (None, ""):
+                meta["status_code"] = info["status_code"]
+            if info["title"]:
+                meta["title"] = info["title"]
+            if "alive_probe" not in (meta.get("sources") or []):
+                meta["sources"] = (meta.get("sources") or []) + ["alive_probe"]
+        meta["reachability"] = _reachability(
+            info["status_code"], info["title"], info["tags"], info["has_alive_probe"], info["tls_error"]
+        )
+
+
 def normalize_legacy_assets(assets: List[Asset]) -> List[Asset]:
-    """旧 Asset 列表 -> 归一统一 Asset -> 按 canonical_key 去重合并。
+    """旧 Asset 列表 -> 归一统一 Asset -> 按 canonical_key 去重合并 -> 回填可达性。
 
     优先用平台原始 record + per-platform normalizer（全字段保存）；无 record 的源
-    （dns/real_ip/alive_probe 等）退回从旧 metadata 派生。探活回填不进 normalized
-    （normalized 是采集合规视图，可达性由下游判定）。
+    （dns/real_ip/alive_probe）退回从旧 metadata 派生。合并后把探活结果按 canonical_key
+    回填，给每条加确定性 `reachability`（confirmed/pending/low），供 report 直接消费。
     """
     normalized: List[Asset] = []
     for asset in assets:
@@ -100,4 +173,6 @@ def normalize_legacy_assets(assets: List[Asset]) -> List[Asset]:
             normalized.append(
                 build_normalized_asset(asset.source or "unknown", _derived_from_legacy(asset), raw_record)
             )
-    return merge_normalized_assets(normalized)
+    merged = merge_normalized_assets(normalized)
+    _backfill_reachability(merged, assets)
+    return merged
