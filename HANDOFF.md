@@ -6,10 +6,11 @@
 
 - 日期：2026-06-05
 - 当前分支：`feat/collect-normalizer-dedup-probe`
-- 远端状态：本地领先 `origin/main`，**尚未 push（待用户确认）**
-- 最新提交：以 `git log -1 --oneline` 为准（本批：采集合规化/去重 normalizer 两阶段 + 后置探活分流(pd httpx/service_probe)/cdn_bypass + 真实采集健壮性修复 + dev 对齐 full）
-- 当前基线：292 个单元测试通过，完整 `compileall agents apps osint_ai osint_mcp runtime scripts tests main.py` 通过（2026-06-05 本地验证）
-- 文档状态：`CLAUDE.md`、`README.md`、`agents/strategy_agent/README.md`、本文件已同步零零信安 / Hunter / 动态默认源策略说明
+- 远端状态：本地与远端同步，已 push 至 `66616eb`
+- 最新提交：`66616eb feat: asset_map.html 同源簇拓扑区块 (3b-3)`
+- 当前基线：302 个单元测试通过（2026-06-05 本地验证）
+- config 状态：`apps/config/config.ini` 当前 `dev = true`（dev 参数已对齐 full：max_assets=200/http_timeout=5/enable_favicon=true），未提交
+- 文档状态：`CLAUDE.md`、`README.md`、`API.md`、`agents/strategy_agent/README.md`、本文件已同步
 
 ## 架构方向
 
@@ -18,12 +19,52 @@
 - 代码保持确定性，只负责校验、规范化、兜底、采集、验证、学习和报告。
 - 智能体和技能产物只作为 JSON 参数传入代码；采集凭证留在运行环境中，智能体不读取、不输出、不保存密钥。
 
-## 最近完成
+## 本批完成（合规范+去重+聚类+report 消费）
 
-- 采集合规化 + 去重两阶段（normalizer pipeline）：新增 `osint_ai/normalizers/`——`base.py`（抽 host / 归一 80·443 端口 / 算 canonical_key / products 归一 / 大文本截断 / 组装统一 Asset，派生层进 metadata、原始全字段进 `raw.sources_raw[source][]`）；`quake.py`/`fofa.py`/`hunter.py`/`zerozone.py` 四平台 per-platform normalizer（按 `API.md` 派生映射把平台原始 record 转统一 Asset；fofa 二维数组按 fields 对齐、hunter/0.zone 从证书文本解析 SAN、0.zone server 从 banner 取且 server_name 是协议不可用）；`merge.py`（按 canonical_key 合并：集合并集、标量「相同去重/不同保留(+conflicts)」、sources 并集、last_seen 取 max、不当冲突）；`bridge.py`（影子接入：dispatch 后资产经 per-platform normalizer + merge 产出 `normalized_assets` 写进 collect JSON，现有 assets/探活/report 零改动）。4 个 collector 解析时存截断后的 `source_record`（`truncate_record` 防 collect JSON 爆炸）。新增 `API.md`（四平台真实 payload 字段树 + 30 字段统一派生契约 + 去重键/字段合并规则）。
-- 后置探活换 pd httpx + 非 web 端口分流 + CDN 绕过：`osint_ai/collectors/httpx_probe.py`（pd httpx CLI 封装，`-cdn -tls-grab -favicon` 出 cdn_type/cdn_name；`httpx_probe_hostbound` 用 `-H Host -sni` 验证候选源站；二进制名 `pdhttpx` 避免与 Python httpx 库 CLI 冲突，路径取 `HTTPX_PD_PATH`，缺失安静降级）；`service_probe.py`（非 web 端口 TCP/banner/证书探测，产 `asset_type=service`）；`cdn_bypass.py`（cdn/waf 域名 → 历史候选 IP（排当前 CDN A 记录）→ host-bound 探活 → favicon / title+状态码命中 → 产出 `source=cdn_bypass` 源站）。`asset_verification.py` 重写探活分流：`_probe_plan_for_asset` / `_split_probe_targets` 按端口拆 web(httpx) / service(service_probe)（80/443/8080→web，25/110/993/3306→service），CDN 三态(cdn/waf→绕过、cloud→真实)，return 前接 `cdn_bypass`；探活证据回填补 `cdn_type`/`cdn_name`。`system_detect`/`collect_server` 暴露 `httpx_cli_available`。
-- 真实采集健壮性修复（dev 采集量 20→200 放大暴露的既有问题，非本批引入）：① dev workflow 并发探活对单资产异常降级、不中断整轮；② `alive_probe` 捕获 `RemoteDisconnected`（加 `http.client.HTTPException` + `ConnectionError`）；③ `httpx_probe` 子进程强制 `encoding=utf-8, errors=replace`（修 Windows gbk 解码 pd httpx UTF-8 输出崩，单测 mock 未覆盖）；④ normalizer `last_seen` 不当标量冲突（base 不留 metadata + merge skip）。
-- dev 采集对齐 full：`config.ini` `[collect_agent.dev]` 的 max_assets=200 / http_timeout=5 / enable_favicon=true 全等 full（dev 仍走 dev workflow、不进 report；report 本就是采集后独立步骤）。已用真实 dev 采集 `jssvc.edu.cn` 端到端验证：81 资产五源(fofa/dns/real_ip/quake/zerozone) → 58 normalized（多源合并 18、conflicts 纯真分歧 7：protocol/ip/url/title/server/rdns），quake 资产带平台全字段(owner_unit/products/cname/scene)，分流决策树正确，report 未触发；jssvc 是 IDC 直托管非 CDN，故 cdn_type 全空、cdn_bypass=0（符合预期，逻辑已单测覆盖）。当前 `config.ini` `[collect_agent] dev = true`（如需 full 默认改回 false）。
+**T1–T6 数据层：合规范 + 去重**
+- `osint_ai/normalizers/base.py` — 抽 host / 归一 80·443 端口 / 算 canonical_key / products 归一 / 大文本截断 / 组装统一 Asset（派生层进 metadata、原始全字段进 `raw.sources_raw[source][]`）
+- `quake.py` / `fofa.py` / `hunter.py` / `zerozone.py` — 四平台 per-platform normalizer（按 `API.md` 派生映射）
+- `merge.py` — 按 canonical_key 合并：集合并集、标量「相同去重/不同保留(+conflicts)」、sources 并集
+- `bridge.py` — 影子接入：dispatch 后资产经 normalizer + merge 产出 `normalized_assets` + 探活回填 `reachability` 进 collect JSON；report 入口 `assets_for_report(payload)` 实时重算规范化
+- `API.md` — 四平台真实 payload 字段树 + 30 字段统一派生契约 + 去重键/字段合并规则
+- 4 个 collector 解析时存截断后的 `source_record`（`truncate_record` 防 JSON 爆炸）
+- 测试：`test_normalizers_{base,quake,fofa,hunter,zerozone,merge,bridge}.py`（~45 项）
+
+**T7–T8 接入与验证**
+- `workflow_dev` / `workflow_full` 写 collect JSON 时额外产出 `normalized_assets` + `asset_clusters`
+- dev 采集参数对齐 full：max_assets=200 / http_timeout=5 / enable_favicon=true
+- 4 个真实采集健壮性修复（dev 单资产异常兜底 / alive_probe 捕获 RemoteDisconnected / httpx 子进程 UTF-8 解码 / last_seen 不当冲突）
+- 实测 jssvc.edu.cn：81 资产 → 58 normalized，多源合并 18，conflicts 7
+
+**同源簇 + report 消费（ARL 式资产架构）**
+- `osint_ai/normalizers/cluster.py` — 多键并查集聚类（cname-eTLD+1 / favicon / C段）+ 簇性质判定（自建 vs 第三方托管，provider=外部注册域）
+- `report_writer._cluster_section` — report.md 加 §6 同源关联簇章节
+- `asset_map_renderer` — asset_map.html 加同源簇拓扑区块（CSS+DOM+renderClusters JS）
+- `markdown_renderer` / `asset_map_renderer` 入口切到 `assets_for_report`（实时重算规范化，去重+全字段+可达性）
+- `_asset_layer` 优先用 `reachability` 字段（与 bridge 一致）
+
+**后置探活 + 分流（前期，已合并进本分支）**
+- `httpx_probe.py` / `service_probe.py` / `cdn_bypass.py`
+- `asset_verification.py` 重写探活分流 + CDN 三态 + cdn_type 回填
+
+## 未完成（核心缺口）
+
+**采集流程顺序错误**：当前 `workflow_full.py:44-47` 实际顺序是：
+```python
+① dispatch 全部平台 → memory_writer.assets
+② verify_assets_async(memory_writer.assets)  # 对未去重资产直接探活
+③ clean_assets([采集, 验证])[:max_assets]     # 最后数组下标截断
+④ normalize_legacy_assets(...)                # 影子在最后
+```
+正确应该是：**①采集 → ②canonical_key 去重 → ③max_assets 截断（按 unique key 计数）→ ④再探活**。
+现在的"先探活后去重截断"导致：
+- Quake 资产被 DNS 膨胀挤到数组后半段一刀切掉
+- 探活对未去重资产执行（浪费 API 配额）
+- normalized/簇/报告都建立在不完整的数据集上
+
+需要改的代码：`workflow_full.py` 和 `workflow_dev.py` 的步骤顺序 + `max_assets` 截断方式（数组下标 → unique canonical_key 计数）。
+
+## 旧的最近完成（保留）
 - 特征库去冗余（治本：改写入逻辑 + 回填历史）：`agents/strategy_memory_agent/feature_store.py` 三处瘦身——(1) term 不再存 `value`（key 即 value，`_iter_features` 早已 `record.get("value") or key` 兼容）；(2) lesson 溯源句不再逐 term 冗存（原 `_update_feature` 给每个 term `_append_unique("examples", lesson.lesson)`，同一句被复制到该轮所有 term，实测 982 条 examples 去重后仅 17 句、重复率 98%），改为去重上移到 store 顶层 `examples` 池（上限 `MAX_STORE_EXAMPLES=50`）；(3) 新增保守 `STOPWORDS`，`_clean_term` 整词命中即丢（the/and/welcome/page/test/http… 领域词 China/Education/Research 保守保留）。`_record_alias` 改用传入 canonical 比较（不再依赖被删的 `value`）。同步修 `scripts/backfill_feature_store_canonical.py`（不再写回 `value`/term 级 `examples`，`_record_alias` 加 canonical 参数），否则它会把冗余加回。新增一次性结构回填工具 `scripts/prune_feature_store.py`（默认 dry-run，`--write` 落盘：删 term 级 value/examples、溯源句上移、丢停用词 term）。已对真实库落盘：education `output/strategy_memory_agent/strategy_features/education-lessons.json` 626.7→355.2 KB（value_removed=790、examples_removed=790、停用词 term 删 28、examples 池 17），enterprise 同步瘦身；`feature_store_to_hints` 检索照常返回 hints。新增/更新测试：`test_feature_store_merge`（锁 term 无 value/examples、store 有 examples 池、停用词过滤）、新增 `test_prune_feature_store`；全量 211 测试通过、compileall 通过。注意：memory-agent MCP 常驻，改动后需重启该 server 生效。
 - 报告输出路径规范化（减少文件夹）：同一目标的所有报告产物收敛到单棵树 `output/report_agent/<target>/`，固定四个文件 `report.md` / `asset_map.html` / `summary.json` / `classification.json`，每次覆盖、不留历史，不再分 `reports/`、`latest/`、`classifications/` 三棵并列树，也不再按 `run_id` 堆子目录。`agents/report_agent/report_writer.py` 删除 `_update_latest` 与文件复制，新增 `target_output_dir(target)` 统一目录并 sanitize 目标名；返回 `paths` 去掉 `latest_md` / `latest_json` / `latest_asset_map`，只保留 `report` / `asset_map` / `summary`。`osint_mcp/report_server/tools.py`：`save_asset_classification` 写到 `<target>/classification.json`（复用 `target_output_dir`，删除 `CLASSIFICATION_ROOT` 与未用的 `_safe_segment`），`list_reports` 基目录改为 `REPORT_ROOT`，`classification_path` 校验放宽到 `output/report_agent` 下。`apps/cli/main.py` full 模式改打印 `asset_map.html` 路径（原 `latest.md`）。`server.py` 两处工具描述、CLAUDE.md §2.1/§5 路径示例同步更新。`tests/test_asset_map_renderer.py` 改断言无 `latest_asset_map`、产物落在 `<target>/`。206 测试全过、compileall 通过。**注意：report-agent MCP 是常驻进程，改动后需重启该 server 才生效；旧的 `output/report_agent/{reports,latest,classifications,report_link_check,report_trim_check}/` 目录是历史产物，可本地删除（均在 gitignore 的 output/ 下）。**
 - 采集后验证链路修复：`alive_probe` 探测资产现在在 metadata 记录 `probe_origin`；`agents/collect_agent/asset_verification.py` 会把本轮 alive_probe 的状态码、标题、final_url、redirect_chain、favicon_hash、content_type、tls 等证据回填到触发探测的原始资产，并把 `alive_probe` 写入 `raw.merged_sources`。同主机重定向（如 `http://h:9090` -> `/login.jsp`）的探测资产会被消费掉，不再产生重复条目；跨主机重定向仍保留探测资产。`verify_assets_sync/async` 返回签名保持 `(assets, summary)`，`summary["alive_probe_assets"]` 仍统计成功探测总数。新增 `tests/test_asset_verification_enrich.py` 覆盖同主机回填消重、跨主机保留、裸域名 best probe 选择、回填后 `_asset_layer == confirmed`、无探测结果 noop；关键回归与全量测试均通过。
@@ -140,11 +181,10 @@ python -c "from agents.strategy_agent.strategy_generator import generate_tasks; 
 
 ## 待办
 
-- 用一个真实目标实跑三源策略，确认 zerozone 返回结果能正常进入后置 DNS / real_ip / alive_probe。
-- 用一个真实目标实跑 Hunter 策略，确认 Hunter 返回结果能正常进入后置 DNS / real_ip / alive_probe。
-- 如需长期使用 zerozone，确保启动 `cc`、MCP 或 Python 进程前，当前运行环境已经配置 `ZEROZONE_KEY_ID`。
-- 如需长期使用奇安信鹰图 / Hunter，确保启动 `cc`、MCP 或 Python 进程前，当前运行环境已经配置 Hunter key。
-- 可选：若不可达目标仍拖慢验证，可调低 `apps/config/config.ini` 的 `[collect_agent.full] http_timeout`（如 10 → 4~5），纯配置、零代码风险。
+- **高优**：修复采集流程顺序。改 `workflow_full.py` 和 `workflow_dev.py`：
+  ① 四平台全部采集 → ② canonical_key 去重 + max_assets 截断（按 unique canonical_key 计数）→ ③ 探活。
+  根因：当前是先探活后截断，数组下标一刀切导致 Quake 资产被 DNS 膨胀挤出。已验证 Quake 返回数据充沛（nuist total=3316），修复后预计源分布大幅改善。
+- 可选：`config.ini` 改回 `dev = false`（full 默认模式），当前 dev=true
 - 已完成确定性 query 语法检查器（`ai_output_validation.validate_query_syntax`），并接入 `validate_strategy_tasks`。
-- 已完成 AI 输出校验闭环：5 类 AI 产物各有确定性 validator，query 校验硬接入两份 strategy_bridge，其余 4 个暴露为 MCP 自检工具，且 5 个 producer skill 的 SKILL.md / prompt 均已写入“输出后调对应校验工具自检，不过则按 errors 重生成”的自检回路指引。
+- 已完成 AI 输出校验闭环：5 类 AI 产物各有确定性 validator。
 - 可选：灰度开启 education 分类的 `semantic_dedup=true` 并实跑评估。
