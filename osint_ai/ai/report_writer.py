@@ -12,6 +12,7 @@ from urllib.parse import urlparse
 
 from osint_ai.ai.ai_output_validation import validate_asset_classification
 from osint_ai.error_log import ErrorRecord
+from osint_ai.normalizers.cluster import cluster_assets
 from osint_ai.schemas import Asset
 from osint_ai.text_utils import clean_text, clean_value
 
@@ -122,6 +123,7 @@ def write_markdown_report(
     )
     lines.extend(_asset_table("## 5. 低质量资产", layers["low"], reachability_reason=True))
     lines.extend(_high_value_section(layers["confirmed"], high_value_lookup))
+    lines.extend(_cluster_section(items, target))
     lines.extend(_classification_sections(classification_payload, classification_note, layers))
     lines.extend(_error_section(error_items, task_items))
     lines.extend(
@@ -138,6 +140,32 @@ def write_markdown_report(
 
     output.write_text("\n".join(lines), encoding="utf-8")
     return output
+
+
+def _cluster_section(items: list[Asset], target: str | None) -> list[str]:
+    """同源关联簇章节：按 cname/favicon/C段聚类，展示真实归属与基础设施分布（ARL 式）。"""
+    if not target:
+        return []
+    multi = [c for c in cluster_assets(items, target) if c["size"] > 1]
+    if not multi:
+        return []
+    lines = [
+        "",
+        "## 6. 同源关联簇（资产架构）",
+        "",
+        "> 按证书 SAN / favicon / cname / C段把资产聚成同源簇，揭示真实归属与基础设施分布；与业务类目正交。",
+        "",
+        "| 簇类型 | 归属/Provider | 规模 | 关联依据 | 成员（样例） |",
+        "|---|---|---:|---|---|",
+    ]
+    for cluster in multi:
+        ctype = "第三方托管" if cluster["cluster_type"] == "third_party_hosted" else "自建/本单位"
+        provider = cluster.get("provider") or "—"
+        evidence = "/".join(cluster.get("evidence", {}).keys()) or "—"
+        members = ", ".join(cluster["members"][:4]) + (" …" if cluster["size"] > 4 else "")
+        lines.append(f"| {ctype} | {_escape(provider)} | {cluster['size']} | {evidence} | {_escape(members)} |")
+    lines.append("")
+    return lines
 
 
 def _layer_assets(items: list[Asset]) -> dict[str, list[Asset]]:
