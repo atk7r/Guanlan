@@ -8,6 +8,7 @@ from typing import Any
 
 from osint_ai.ai.report_writer import _fallback_classification, _layer_assets, _load_classification_or_fallback
 from osint_ai.normalizers.bridge import assets_for_report
+from osint_ai.normalizers.cluster import cluster_assets
 from osint_ai.schemas import Asset
 from osint_ai.text_utils import clean_text
 
@@ -94,10 +95,22 @@ def _build_map_data(target: str, assets: list[Asset], classification: dict[str, 
             side_assets.append(_map_asset(item, "第三方/旁站", asset_by_value, layer_by_asset))
             side_seen.add(value)
 
+    clusters = [
+        {
+            "type": "第三方托管" if c["cluster_type"] == "third_party_hosted" else "自建/本单位",
+            "provider": c.get("provider") or "",
+            "size": c["size"],
+            "evidence": "/".join(c.get("evidence", {}).keys()),
+            "members": c["members"],
+        }
+        for c in cluster_assets(assets, target)
+        if c["size"] > 1
+    ]
     return {
         "org": classification.get("organization") or target,
         "categories": html_categories,
         "thirdParty": {"title": "第三方/旁站·非本校", "assets": side_assets},
+        "clusters": clusters,
         "notes": [
             "本图基于已知资产分类整理，便于安全评估与渗透测试。",
             "建议优先关注“高价值资产”中的系统与端口。",
@@ -248,6 +261,7 @@ def _html_document(data: dict[str, Any]) -> str:
     .high-entry {{ display:grid; grid-template-columns:24px minmax(0,1fr); gap:7px; align-items:center; padding:7px 9px; border:1px solid #f59e0b; border-radius:6px; background:#fffbeb; color:#111827; font-size:13px; overflow-wrap:anywhere; }}
     .empty-high {{ color:var(--muted); font-size:14px; }} .note-list {{ padding-left:34px; color:#1f2937; line-height:1.7; font-size:14px; }}
     .theme-blue {{ --theme:#2563eb; --theme-dark:#17418f; --theme-soft:#eff6ff; }} .theme-yellow {{ --theme:#f59e0b; --theme-dark:#b45309; --theme-soft:#fffbeb; }} .theme-green {{ --theme:#16a34a; --theme-dark:#166534; --theme-soft:#f0fdf4; }} .theme-purple {{ --theme:#7c3aed; --theme-dark:#5b21b6; --theme-soft:#f5f3ff; }} .theme-red {{ --theme:#dc2626; --theme-dark:#991b1b; --theme-soft:#fef2f2; }} .theme-orange {{ --theme:#f97316; --theme-dark:#c2410c; --theme-soft:#fff7ed; }} .theme-cyan {{ --theme:#0891b2; --theme-dark:#155e75; --theme-soft:#ecfeff; }} .theme-gray {{ --theme:#64748b; --theme-dark:#334155; --theme-soft:#f8fafc; }}
+    .cluster-area {{ margin-top:22px; }} .cluster-list {{ padding:10px 18px 14px; }} .cluster-row {{ padding:9px 0; border-bottom:1px solid #e2e8f0; }} .cluster-row:last-child {{ border-bottom:0; }} .cluster-row.tp {{ border-left:4px solid #ef4444; padding-left:10px; }} .cluster-head {{ font-weight:800; color:#102f63; font-size:14px; }} .cluster-ev {{ font-weight:400; color:#64748b; font-size:12px; }} .cluster-members {{ color:#334155; font-size:13px; margin-top:3px; overflow-wrap:anywhere; }}
     @media (max-width:1100px) {{ .main-grid,.bottom-grid {{ grid-template-columns:1fr; }} .third-party {{ margin-top:0; }} }}
   </style>
 </head>
@@ -258,6 +272,7 @@ def _html_document(data: dict[str, Any]) -> str:
   <main class="page">
     <section class="root-wrap"><div class="root-node" id="orgName"></div></section>
     <section class="map-area"><div class="main-grid"><div class="category-grid" id="categoryGrid"></div><aside class="third-party" id="thirdParty"></aside></div></section>
+    <section class="cluster-area"><div class="info-box"><div class="info-title">同源关联簇（资产架构：真实归属与基础设施分布）</div><div class="cluster-list" id="clusterList"></div></div></section>
     <section class="bottom-grid"><div class="info-box"><div class="info-title">图例说明</div><div class="legend-list" id="legendList"></div></div><div class="info-box"><div class="info-title" style="color:#dc2626;">高价值资产（优先级：高）</div><div class="high-list" id="highList"></div></div><div class="info-box"><div class="info-title">整体说明</div><ul class="note-list" id="noteList"></ul></div></section>
   </main>
   <script>
@@ -274,7 +289,8 @@ def _html_document(data: dict[str, Any]) -> str:
     function highValueGroups() {{ const local = data.categories.flatMap(category => (category.assets || []).filter(asset => asset.highValue).map(asset => ({{ ...asset, kind: asset.desc || category.title || "业务系统" }}))); const side = (data.thirdParty.assets || []).filter(asset => asset.highValue).map(asset => ({{ ...asset, kind: asset.desc || "业务系统" }})); const sorter = (left, right) => kindRank(left.kind) - kindRank(right.kind) || String(left.value || "").localeCompare(String(right.value || "")); return [{{ title:"本校/本单位资产", assets:local.sort(sorter) }}, {{ title:data.thirdParty.title || "第三方/旁站·非本单位", assets:side.sort(sorter) }}]; }}
     function renderHighList() {{ const highList = document.getElementById("highList"); highList.innerHTML = ""; const groups = highValueGroups().filter(group => group.assets.length); if (!groups.length) {{ highList.appendChild(el("div", "empty-high", "暂无高价值资产。")); return; }} groups.forEach(group => {{ highList.appendChild(el("div", "high-group-title", group.title)); group.assets.forEach(asset => {{ const meta = statusMeta[asset.status] || statusMeta.noise; const row = el("div", "high-entry"); row.appendChild(el("span", "status-icon", meta.icon)); row.appendChild(el("span", "asset-value", `${{asset.value}}（${{asset.kind}}）`)); highList.appendChild(row); }}); }}); }}
     function renderNotes() {{ const notes = document.getElementById("noteList"); notes.innerHTML = ""; (data.notes || []).forEach(note => notes.appendChild(el("li", "", note))); }}
-    function render() {{ document.getElementById("orgName").textContent = data.org; document.title = `${{data.org}} - 网络资产测绘架构图`; renderCategories(); renderThirdParty(); renderLegend(); renderHighList(); renderNotes(); }}
+    function renderClusters() {{ const box = document.getElementById("clusterList"); if (!box) return; box.innerHTML = ""; const clusters = data.clusters || []; if (!clusters.length) {{ box.appendChild(el("div", "empty-high", "无多成员同源簇。")); return; }} clusters.forEach(c => {{ const row = el("div", "cluster-row" + (c.type === "第三方托管" ? " tp" : "")); const head = el("div", "cluster-head", `${{c.type}}${{c.provider ? " · " + c.provider : ""}}（${{c.size}}）`); head.appendChild(el("span", "cluster-ev", " [" + c.evidence + "]")); row.appendChild(head); row.appendChild(el("div", "cluster-members", (c.members || []).slice(0, 8).join("、") + (c.size > 8 ? " …" : ""))); box.appendChild(row); }}); }}
+    function render() {{ document.getElementById("orgName").textContent = data.org; document.title = `${{data.org}} - 网络资产测绘架构图`; renderCategories(); renderThirdParty(); renderClusters(); renderLegend(); renderHighList(); renderNotes(); }}
     render();
   </script>
 </body>
