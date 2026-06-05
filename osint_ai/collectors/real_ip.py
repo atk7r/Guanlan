@@ -24,7 +24,7 @@ def import_historical_dns(path: str) -> List[Dict[str, Any]]:
 
     Accepted shapes:
     - [{"domain": "...", "a_records": ["1.2.3.4"]}]
-    - {"records": [...]} 
+    - {"records": [...]}
     - {"example.com": ["1.2.3.4"]}
     """
     input_path = Path(path)
@@ -51,19 +51,23 @@ def analyze_real_ip(
     historical_dns: Iterable[Dict[str, Any]] | None = None,
     timeout: float | None = None,
     precomputed_dns: List[Asset] | None = None,
+    cdn_override: bool | None = None,
 ) -> List[Asset]:
     """分析真实 IP 相关线索，并返回说明充分的 Asset。
 
     precomputed_dns 非空时复用调用方已完成的 DNS 解析结果，避免对同一 target
     重复 dns_lookup（同 host、同 timeout 的二次解析会在不可达目标上白白再烧一次超时）。
     传 None 时保持原行为，函数内部自行解析。
+
+    cdn_override 非 None 时直接作为 CDN 判定（来自探活前统一的 cdncheck），与
+    httpx -cdn 同源；为 None 时回退确定性手写规则 is_probable_cdn。
     """
     request_timeout = timeout if timeout is not None else Settings.from_env().timeout
     dns_assets = precomputed_dns if precomputed_dns is not None else dns_lookup(target, timeout=request_timeout)
     domain_asset = next((item for item in dns_assets if item.asset_type == "domain"), None)
     a_records = list((domain_asset.metadata or {}).get("a_records", []) if domain_asset else [])
     cnames = list((domain_asset.metadata or {}).get("cname_records", []) if domain_asset else [])
-    probable_cdn = is_probable_cdn(cnames, a_records)
+    probable_cdn = cdn_override if cdn_override is not None else is_probable_cdn(cnames, a_records)
 
     historical_ips: Set[str] = set()
     for row in historical_dns or []:

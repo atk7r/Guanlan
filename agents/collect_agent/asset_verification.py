@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 
 from osint_ai.collectors.cdn_bypass import cdn_bypass
+from osint_ai.collectors.cdncheck import classify_cdn
 from osint_ai.collectors.dns import dns_lookup
 from osint_ai.collectors.httpx_probe import httpx_probe
 from osint_ai.collectors.real_ip import analyze_real_ip
@@ -41,21 +42,69 @@ def query_tasks_only(tasks: list[dict]) -> list[dict]:
     return [task for task in tasks if str(task.get("collector") or "").lower() in {"fofa", "quake", "zerozone", "hunter"}]
 
 
-def _verify_one_host(host: str, settings: Settings) -> tuple[bool, list[Asset], list[Asset]]:
-    """验证单个 host：先做一次 DNS 解析，再把结果复用给 real_ip，避免重复解析。
+def _resolve_host(host: str, settings: Settings) -> tuple[str, bool, list[Asset], list[str]]:
+    """阶段1：只做 DNS 解析。返回 (host, 是否为 IP, dns 资产, 该 host 的 IP 列表)。
 
-    返回 (是否为 IP, dns 资产, real_ip 资产)。IP host 与原逻辑一致，不单独计 dns，
-    也不预解析（让 analyze_real_ip 内部按需处理）。
+    real_ip 推迟到 cdncheck 之后，以便用统一 CDN 判定（cdncheck）替代手写规则。
     """
     if _is_ip(host):
-        return True, [], analyze_real_ip(host, timeout=settings.timeout)
+        return host, True, [], [host]
     dns_assets = dns_lookup(host, timeout=settings.timeout)
-    real_ip_assets = analyze_real_ip(
-        host,
-        timeout=settings.timeout,
-        precomputed_dns=dns_assets,
-    )
-    return False, dns_assets, real_ip_assets
+    domain_asset = next((asset for asset in dns_assets if asset.asset_type == "domain"), None)
+    ips = list((domain_asset.metadata or {}).get("a_records", []) if domain_asset else [])
+    return host, False, dns_assets, ips
+
+
+def _build_cdn_index(resolved: list[tuple], settings: Settings) -> dict[str, bool]:
+    """阶段2：汇总所有 IP 一次性喂 cdncheck，得 host -> 是否 CDN（与 httpx -cdn 同源）。
+
+    cdncheck 不可用/失败时返回空 dict，或某 host 无 IP 时不入表 —— 这两种情况下
+    `_host_results_from_resolved` 取到 None，real_ip 回退确定性手写规则 is_probable_cdn。
+    """
+    all_ips: set[str] = set()
+    for _host, _is_ip, _dns, ips in resolved:
+        all_ips.update(ips)
+    if not all_ips:
+        return {}
+    cdn_map = classify_cdn(all_ips, timeout=settings.timeout)
+    if cdn_map is None:
+        return {}
+    return {
+        host: any(cdn_map.get(ip, {}).get("cdn") for ip in ips)
+        for host, _is_ip, _dns, ips in resolved
+        if ips
+    }
+
+
+def _apply_cdn_to_dns(dns_assets: list[Asset], is_cdn: bool) -> None:
+    """用 cdncheck 结果校正 dns 资产的 cdn 标记，供 report / semantic_cleaner 消费。"""
+    for asset in dns_assets:
+        meta = dict(asset.metadata or {})
+        meta["probable_cdn"] = is_cdn
+        asset.metadata = meta
+        tags = [tag for tag in (asset.tags or []) if tag != "cdn"]
+        if is_cdn:
+            tags.append("cdn")
+        asset.tags = tags
+
+
+def _host_results_from_resolved(
+    resolved: list[tuple], cdn_index: dict[str, bool], settings: Settings
+) -> list[tuple[bool, list[Asset], list[Asset]]]:
+    """阶段3：real_ip（纯计算，复用 DNS 结果）+ 回填 cdn。返回 _accumulate 所需三元组。"""
+    results: list[tuple[bool, list[Asset], list[Asset]]] = []
+    for host, is_ip, dns_assets, _ips in resolved:
+        override = cdn_index.get(host)  # bool；cdncheck 不可用或无 IP 时为 None -> 回退手写规则
+        if is_ip:
+            real_ip_assets = analyze_real_ip(host, timeout=settings.timeout, cdn_override=override)
+        else:
+            real_ip_assets = analyze_real_ip(
+                host, timeout=settings.timeout, precomputed_dns=dns_assets, cdn_override=override
+            )
+            if override is not None:
+                _apply_cdn_to_dns(dns_assets, override)
+        results.append((is_ip, dns_assets, real_ip_assets))
+    return results
 
 
 def _accumulate_host_results(
@@ -90,7 +139,9 @@ def verify_assets_sync(assets: list[Asset], settings: Settings) -> tuple[list[As
     if hosts:
         workers = max(1, min(settings.probe_workers, len(hosts)))
         with ThreadPoolExecutor(max_workers=workers) as executor:
-            host_results = list(executor.map(lambda host: _verify_one_host(host, settings), hosts))
+            resolved = list(executor.map(lambda host: _resolve_host(host, settings), hosts))
+        cdn_index = _build_cdn_index(resolved, settings)
+        host_results = _host_results_from_resolved(resolved, cdn_index, settings)
         _accumulate_host_results(host_results, verification_assets, summary)
     alive_assets, probe_failures = _run_probes_sync(web_targets, service_pairs, settings)
     summary["alive_probe_assets"] = len(alive_assets)
@@ -119,10 +170,12 @@ async def verify_assets_async(assets: list[Asset], settings: Settings) -> tuple[
         "alive_probe_assets": 0,
     }
     if hosts:
-        host_results = await asyncio.gather(
-            *[asyncio.to_thread(_verify_one_host, host, settings) for host in hosts]
-        )
-        _accumulate_host_results(list(host_results), verification_assets, summary)
+        resolved = list(await asyncio.gather(
+            *[asyncio.to_thread(_resolve_host, host, settings) for host in hosts]
+        ))
+        cdn_index = await asyncio.to_thread(_build_cdn_index, resolved, settings)
+        host_results = await asyncio.to_thread(_host_results_from_resolved, resolved, cdn_index, settings)
+        _accumulate_host_results(host_results, verification_assets, summary)
     alive_assets, probe_failures = await _run_probes_async(web_targets, service_pairs, settings)
     summary["alive_probe_assets"] = len(alive_assets)
     _mark_attempted(assets, hosts, probe_failures)

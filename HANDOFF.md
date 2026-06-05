@@ -8,7 +8,7 @@
 - 当前分支：`feat/collect-normalizer-dedup-probe`
 - 远端状态：远端最新提交仍为 `66616eb`；当前工作区有未提交的流程修复、依赖、测试与文档同步改动
 - 最新提交：`66616eb feat: asset_map.html 同源簇拓扑区块 (3b-3)`
-- 当前基线：311 个单元测试通过（2026-06-06 本地验证）；`compileall` 通过
+- 当前基线：315 个单元测试通过（2026-06-06 本地验证）；`compileall` 通过
 - config 状态：`apps/config/config.ini` 当前 `dev = false`（full 模式），未提交；不要为测试改回 dev
 - 文档状态：`CLAUDE.md`、`README.md`、`osint_mcp/README.md`、`API.md`、`agents/strategy_agent/README.md`、本文件已同步
 
@@ -65,6 +65,15 @@ strategy tasks
 ```
 
 落点：`agents/collect_agent/full/workflow_full.py`、`agents/collect_agent/dev/workflow_dev.py`、`osint_ai/normalizers/bridge.py`、`agents/collect_agent/asset_verification.py`。验证：`python -m unittest discover -s tests -p "test_*.py"`，311 项通过。
+
+## 最新完成（2026-06-06，CDN 判断统一收尾）
+
+- 新增 `osint_ai/collectors/cdncheck.py`：封装 ProjectDiscovery `cdncheck` CLI，`CDNCHECK_PATH` 优先、默认 `cdncheck`；`classify_cdn()` 批量喂 IP，返回 `{ip: {cdn,waf,cloud,provider}}`；缺失/调用失败返回 `None`，空输入返回 `{}`，调用方据此回退手写 CDN 规则。
+- `asset_verification.py` 已按三段流程接入：并发 DNS 解析 `_resolve_host` → 一次性 `_build_cdn_index` 调 cdncheck → `_host_results_from_resolved` 把 CDN 判定传给 `real_ip` 并回填 DNS 资产 `probable_cdn`/`cdn` tag；IP 资产也会进入 cdncheck（`_resolve_host` 对 IP 返回 `[host]`）。`real_ip.analyze_real_ip(..., cdn_override=...)` 在 override 非空时使用 cdncheck 口径，否则回退 `dns.is_probable_cdn`。
+- 环境检查已收尾：`runtime/system_detect.py` 输出 `cdncheck_cli_available`；`runtime/runtime_validate.py` 在缺失时只给 warning（非 fatal，区别于 pdhttpx）；`runtime/env_guard.py` 与 collect MCP 脱敏白名单都已显示该字段。当前本机未安装 cdncheck，`python main.py --refresh-env --check-env` 显示 `cdncheck_cli_available=False` 且 `validation.status=ok`。
+- `help.md` 新增 §2.2 cdncheck 安装/配置说明；缺失影响明确为“回退确定性手写规则，非致命”。新增 `tests/test_cdncheck.py` 覆盖命中、缺失返回 None、坏 JSON 跳过、空输入返回 `{}`。
+- 验证：`python -m unittest discover -s tests -p "test_*.py"` 315 项通过；`python -m compileall agents apps osint_ai osint_mcp runtime scripts tests main.py -q` 通过；无 cdncheck 降级路径下，真实样本 `output/collect_agent/full_results/jssvc.edu.cn_2026-06-04_030316.json` 经 `assets_for_report` 分层仍为 confirmed=8 / pending=188 / low=4。
+- 风险记录：本机 PATH 无 `cdncheck`，因此 `echo 1.1.1.1 | cdncheck -json` 未能核对真实字段；当前 `_parse_record` 已防御性支持 `input/ip/host` 与 `cdn_name/waf_name/cloud_name/provider`，但生产安装后仍建议用实际二进制再核对一次字段和“是否输出非命中 IP”的行为。
 
 ## 最新完成（2026-06-06，探活流程优化删减）
 

@@ -15,6 +15,7 @@
 | Python | 3.10 及以上 | `mcp[cli]` 依赖要求 |
 | 虚拟环境 | 必需 `.venv` | 项目固定用 `.venv\Scripts\python.exe`（Windows） |
 | pdhttpx | 必装核心依赖 | ProjectDiscovery httpx CLI，web 探活依赖它产出状态码、标题、favicon、TLS 与 CDN/WAF 信息 |
+| cdncheck | 可选增强工具 | ProjectDiscovery cdncheck CLI，统一判断 IP 是否属于 CDN/WAF/Cloud；缺失时回退手写规则 |
 
 ---
 
@@ -85,6 +86,54 @@ go install github.com/projectdiscovery/httpx/cmd/httpx@latest
 ### 缺失影响
 
 **必修项**。未安装时 `httpx_cli_available = false`，环境检查会显著提示：web 探活不可用，`httpx_probe` 会按既有契约返回空结果并把目标标记为不可达，因此「已确认可达」资产会全部缺失。安装后存活探测才能拿到 CDN/WAF/favicon/TLS 等核心证据。
+
+---
+
+## 2.2 CDN 判断工具 cdncheck（ProjectDiscovery cdncheck）
+
+`cdncheck` 是 ProjectDiscovery 的独立 CLI，用来判断 IP 是否属于已知 CDN / WAF / Cloud 网段。项目在探活前批量调用它统一校正 DNS / real_ip 阶段的 CDN 判断；它和 pdhttpx 的 `-cdn` 使用同源能力，因此能让前置 CDN 判断与 web 探活结果保持同一口径。
+
+### 安装（任选一种）
+
+方式 A — 用 Go 安装（需先装 Go）：
+
+```powershell
+go install github.com/projectdiscovery/cdncheck/cmd/cdncheck@latest
+# 默认装到 %USERPROFILE%\go\bin\cdncheck.exe
+```
+
+方式 B — 下载预编译二进制：
+从 `https://github.com/projectdiscovery/cdncheck/releases` 下载对应平台压缩包，解压得到 `cdncheck.exe`（Windows）。
+
+### 让项目找到它（任选一种）
+
+项目查找顺序：先读环境变量 `CDNCHECK_PATH`，没有就在 PATH 里找名为 `cdncheck` 的可执行文件。
+
+```powershell
+$env:CDNCHECK_PATH = "$env:USERPROFILE\go\bin\cdncheck.exe"
+# 永久：setx CDNCHECK_PATH "%USERPROFILE%\go\bin\cdncheck.exe"
+```
+
+或把 `cdncheck.exe` 所在目录加入 PATH。
+
+### 验证
+
+```powershell
+# 看系统能否找到
+(Get-Command cdncheck).Source
+
+# 看真实输出字段（用于排查版本差异）
+"1.1.1.1" | cdncheck -json
+
+# 或直接看环境检查结果里的 cdncheck_cli_available 字段
+.venv\Scripts\python.exe main.py --check-env
+```
+
+`check_env` 返回的 `cdncheck_cli_available = true` 表示已就绪。
+
+### 缺失影响
+
+**非致命**。未安装时 `cdncheck_cli_available = false`，环境检查只给 warning；采集仍会回退到项目内置的确定性手写 CDN 规则，覆盖面较窄但不影响主流程运行。安装后 DNS / real_ip 阶段的 CDN/WAF/Cloud 判断会自动升级为 cdncheck 口径。
 
 ---
 

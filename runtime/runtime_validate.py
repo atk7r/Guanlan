@@ -19,6 +19,10 @@ def validate_environment(summary: dict[str, Any]) -> dict[str, Any]:
         fatal_errors.append("未安装 httpx，请在当前 venv 中运行 python -m pip install httpx")
     if not bool(summary.get("httpx_cli_available")):
         fatal_errors.append("pdhttpx 未安装，web 探活不可用，已确认可达资产将全部缺失；请安装 ProjectDiscovery httpx 并配置 HTTPX_PD_PATH 或 PATH")
+    if not bool(summary.get("cdncheck_cli_available")):
+        warnings.append(
+            "cdncheck 未安装，CDN 判断回退确定性手写规则（覆盖面较窄）；建议安装 ProjectDiscovery cdncheck 并配置 CDNCHECK_PATH 或加入 PATH"
+        )
     if not bool(summary.get("output_writable")):
         fatal_errors.append("output/ 目录不可写")
     if not bool(summary.get("venv")):
