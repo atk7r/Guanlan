@@ -128,6 +128,35 @@ class BridgeTest(unittest.TestCase):
         out = normalize_legacy_assets([fofa])
         self.assertEqual(out[0].metadata["reachability"], "pending")  # 无 alive_probe
 
+    def test_verification_tags_survive_rebuild(self):
+        # WAF/cdn 等 verification 标签不在平台 record 里，重建分支必须并回，否则 WAF 403 被误降级
+        asset = Asset(
+            asset="https://waf.edu", asset_type="url", source="zerozone",
+            raw={"source_record": {"host": "https://waf.edu", "ip": "1.1.1.1",
+                                   "port": "443", "title": "Cloudflare", "status_code": 403}},
+            tags=["WAF", "cdn"], metadata={"status_code": 403},
+        )
+        out = normalize_legacy_assets([asset])
+        self.assertEqual(len(out), 1)
+        self.assertEqual(set(out[0].tags) & {"WAF", "cdn"}, {"WAF", "cdn"})
+
+    def test_normalize_is_idempotent(self):
+        # 关键红线：归一必须幂等，再归一一次不得丢 WAF 标签或改变可达性分层
+        asset = Asset(
+            asset="https://waf.edu", asset_type="url", source="zerozone",
+            raw={"source_record": {"host": "https://waf.edu", "ip": "1.1.1.1",
+                                   "port": "443", "title": "Cloudflare", "status_code": 403}},
+            tags=["CloudflareWAF", "WAF", "cdn"], metadata={"status_code": 403},
+        )
+        once = normalize_legacy_assets([asset])
+        twice = normalize_legacy_assets(once)
+        self.assertEqual(len(once), len(twice))
+        self.assertEqual(sorted(once[0].tags), sorted(twice[0].tags))
+        self.assertIn("WAF", twice[0].tags)
+        # 403 + WAF 始终是待验证，不能因二次归一降级为 low
+        self.assertEqual(once[0].metadata["reachability"], "pending")
+        self.assertEqual(twice[0].metadata["reachability"], "pending")
+
     def test_empty(self):
         self.assertEqual(normalize_legacy_assets([]), [])
 

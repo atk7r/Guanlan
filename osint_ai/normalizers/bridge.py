@@ -161,22 +161,44 @@ def _backfill_reachability(merged: List[Asset], legacy: List[Asset]) -> None:
         )
 
 
+def _augment_tags(asset: Asset, extra: List[Any]) -> None:
+    """把 extra 标签并入资产 tags（去重，保序）。
+
+    平台 record 只能还原平台自带标签；WAF / cdn / 证书 / 噪音资产 / 待验证等是
+    verification 阶段后加的主机级标签，不在 record 里。重建分支若不并回这些标签，
+    归一就不幂等（再归一一次会丢 WAF，把 WAF 403 误降级为 low）。
+    """
+    if not extra:
+        return
+    tags = list(asset.tags or [])
+    for tag in extra:
+        if tag not in tags:
+            tags.append(tag)
+    asset.tags = tags
+
+
 def normalize_legacy_assets(assets: List[Asset]) -> List[Asset]:
     """旧 Asset 列表 -> 归一统一 Asset -> 按 canonical_key 去重合并 -> 回填可达性。
 
     优先用平台原始 record + per-platform normalizer（全字段保存）；无 record 的源
     （dns/real_ip/alive_probe）退回从旧 metadata 派生。合并后把探活结果按 canonical_key
     回填，给每条加确定性 `reachability`（confirmed/pending/low），供 report 直接消费。
+
+    重建分支会把原资产上的 verification 标签（WAF/cdn 等，不在平台 record 里）并回
+    重建资产，保证 `normalize_legacy_assets` 对 tags 幂等。
     """
     normalized: List[Asset] = []
     for asset in assets:
         if not asset.asset:
             continue
+        extra_tags = list(asset.tags or [])
         used = False
         for source, record in _platform_records(asset):
             fn = _RECORD_NORMALIZERS.get(source)
             if fn is not None:
-                normalized.append(fn(record))
+                rebuilt = fn(record)
+                _augment_tags(rebuilt, extra_tags)
+                normalized.append(rebuilt)
                 used = True
         if not used:
             raw_record = {"legacy_metadata": asset.metadata or {}, "asset": str(asset.asset)}

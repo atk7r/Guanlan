@@ -4,11 +4,11 @@
 
 ## 状态
 
-- 日期：2026-06-05
+- 日期：2026-06-06
 - 当前分支：`feat/collect-normalizer-dedup-probe`
 - 远端状态：远端最新提交仍为 `66616eb`；当前工作区有未提交的流程修复、依赖、测试与文档同步改动
 - 最新提交：`66616eb feat: asset_map.html 同源簇拓扑区块 (3b-3)`
-- 当前基线：307 个单元测试通过（2026-06-05 本地验证）；`compileall` 通过
+- 当前基线：309 个单元测试通过（2026-06-06 本地验证）；`compileall` 通过
 - config 状态：`apps/config/config.ini` 当前 `dev = false`（full 模式），未提交；不要为测试改回 dev
 - 文档状态：`CLAUDE.md`、`README.md`、`osint_mcp/README.md`、`API.md`、`agents/strategy_agent/README.md`、本文件已同步
 
@@ -65,6 +65,14 @@ strategy tasks
 ```
 
 落点：`agents/collect_agent/full/workflow_full.py`、`agents/collect_agent/dev/workflow_dev.py`、`osint_ai/normalizers/bridge.py`、`agents/collect_agent/asset_verification.py`。验证：`python -m unittest discover -s tests -p "test_*.py"`，307 项通过。
+
+## 最新完成（2026-06-06，归一幂等治本修复）
+
+- 治本修复 `normalize_legacy_assets` 不幂等：`osint_ai/normalizers/bridge.py` 新增 `_augment_tags()`，在「平台 record 重建」分支把原资产上 verification 阶段附加的标签（`WAF`/`cdn`/`证书`/`噪音资产`/`待验证` 等，这些不在平台原始 record 里）并回重建资产。修复前每次归一走 record 重建都会丢这些标签，导致 report 经 `assets_for_report`（对 collect `assets` 字段再归一一次）后 **WAF 标签 100% 丢失**（实测 nuist：12→0），`report_writer` 的 `_is_waf`(line 693)/`_is_cdn`(line 593) 退化，WAF 403 资产原因被误写成「非 WAF 403」、CDN/WAF 归第三方判定失效；且再多套一层归一会把 WAF 403 误降级为 low（踩 §5 红线）。
+- 修复后实测 nuist：report 消费侧 WAF 12/12、cdn 11/11 全部保留；`normalize(normalize(x))` 的 tags 与可达性分层完全一致（幂等成立）。
+- 新增回归测试锁红线：`tests/test_normalizers_bridge.py::test_verification_tags_survive_rebuild`、`test_normalize_is_idempotent`（WAF 403 二次归一仍为 pending）。全量 309 测试通过、compileall 通过。
+- **注意**：`bridge.py` 被 report-agent / collect MCP 常驻进程加载，改动后需重启对应 server 才在 MCP 链路生效；CLI / 直接调用不受影响。
+- 遗留（未做，无降级风险）：`workflow_full.py:49` / `workflow_dev.py:63` 的二次归一仍是冗余计算（`normalized_assets` 快照无人消费，report 从 `assets` 实时重算）；治本后已无 WAF 降级风险，可后续单独清理。
 
 ## 最新完成（2026-06-05，nuist full 阻塞修复）
 
