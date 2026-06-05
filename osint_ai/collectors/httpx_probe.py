@@ -125,8 +125,10 @@ def _map_record(record: Dict[str, object]) -> Optional[Asset]:
 
 def _proc_timeout(targets: List[str], settings: Settings, per_timeout: float) -> int:
     threads = max(1, int(settings.probe_workers))
-    waves = len(targets) // threads + 1
-    return max(120, int(per_timeout) * waves + 60)
+    waves = max(1, (len(targets) + threads - 1) // threads)
+    run_budget = int(per_timeout) * waves + 60
+    small_batch_floor = min(120, 30 + int(per_timeout) * waves)
+    return max(small_batch_floor, run_budget)
 
 
 def _run_httpx(

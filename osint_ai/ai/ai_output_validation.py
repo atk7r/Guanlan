@@ -197,6 +197,7 @@ def validate_query_tasks(tasks: Any) -> list[str]:
             continue
         collector = str(task.get("collector") or "").strip().lower()
         if collector not in ALLOWED_COLLECTORS:
+            errors.append(f"tasks[{index}]: collector must be one of {sorted(ALLOWED_COLLECTORS)}")
             continue
         for error in validate_query_syntax(collector, task.get("query")):
             errors.append(f"tasks[{index}]: {error}")

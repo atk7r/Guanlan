@@ -21,6 +21,8 @@ logger = logging.getLogger(__name__)
 # 端口 → 服务标签（IANA 常见端口，确定性事实）。
 PLAINTEXT_SERVICES = {21: "ftp", 25: "smtp", 110: "pop3", 143: "imap", 587: "smtp"}
 TLS_SERVICES = {465: "smtp", 993: "imap", 995: "pop3"}
+WEB_PORTS = frozenset({80, 443, 8080, 8443, 8000, 8888})
+HTTPS_PORTS = frozenset({443, 8443})
 
 
 def service_label_for_port(port: int) -> Optional[str]:
@@ -29,7 +31,7 @@ def service_label_for_port(port: int) -> Optional[str]:
 
 def is_web_port(port: int) -> bool:
     """web 端口由 httpx 处理；其余交给本模块。"""
-    return port in {80, 443, 8080, 8443, 8000, 8888}
+    return port in WEB_PORTS
 
 
 def _decode_banner(data: bytes) -> str:

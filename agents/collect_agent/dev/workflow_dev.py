@@ -6,12 +6,10 @@ dev mode runs a small query set and writes one dev result JSON.
 from __future__ import annotations
 
 import argparse
-import concurrent.futures
 import json
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, List
-from urllib.parse import urlparse
 
 from agents.collect_agent.asset_verification import query_tasks_only, verify_assets_sync
 from agents.collect_agent.dev.query_benchmark import select_dev_queries
@@ -19,7 +17,6 @@ from agents.collect_agent.full.workflow_full import _prepare_probe_assets
 from osint_ai.ai.semantic_cleaner import clean_assets
 from osint_ai.normalizers.bridge import normalize_legacy_assets
 from osint_ai.normalizers.cluster import cluster_assets
-from osint_ai.collectors.alive_probe import inspect_tls_certificate, probe_target
 from osint_ai.ai.strategy_bridge import load_ai_strategy, validate_strategy_tasks
 from osint_ai.ai.strategy_generator import generate_tasks
 from agents.strategy_agent.strategy_library import build_tasks_from_template
@@ -152,116 +149,6 @@ def _execute_dev_tasks(tasks: list[dict[str, Any]], errors: ErrorRecorder, setti
     return queries_tested, clean_assets(normalize_legacy_assets([*probe_assets, *verification_assets])), verification_summary
 
 
-def _confirm_asset(asset: Asset, settings: Settings) -> dict[str, Any]:
-    probe_url = _asset_probe_url(asset)
-    tls_result = inspect_tls_certificate(probe_url or asset.asset, timeout=3.0) if str(probe_url or asset.asset).startswith("https://") else {"tls_error": None, "san": []}
-    asset.tls_error = tls_result.get("tls_error")  # type: ignore[assignment]
-    asset.metadata = dict(asset.metadata or {})
-    asset.metadata["tls_error"] = tls_result.get("tls_error")
-    asset.metadata["tls_san"] = tls_result.get("san") or []
-    probed = probe_target(probe_url, settings=settings) if probe_url else None
-    metadata = dict(asset.metadata or {})
-    probe_metadata = dict(probed.metadata or {}) if probed else {}
-    status_code = probe_metadata.get("status_code") or metadata.get("status_code")
-    title = probe_metadata.get("title") or metadata.get("title")
-    server = probe_metadata.get("server") or metadata.get("server")
-    redirect_url = probe_metadata.get("final_url") or metadata.get("final_url")
-    favicon_hash = probe_metadata.get("favicon_hash") or metadata.get("favicon_hash")
-    tls = probe_metadata.get("tls") or metadata.get("tls") or {"https": str(redirect_url or probe_url).startswith("https://")}
-    tls_error = probe_metadata.get("tls_error") or metadata.get("tls_error") or tls_result.get("tls_error")
-    tls_san = probe_metadata.get("tls_san") or metadata.get("tls_san") or tls_result.get("san") or []
-    alive = _status_alive(status_code)
-    noise = _is_noise(asset, status_code, title)
-    high_value = _is_high_value(asset, title)
-    confirmation_score = _confirmation_score(alive, high_value, noise, status_code, title, favicon_hash)
-    parsed = urlparse(str(redirect_url or probe_url or asset.asset))
-    host = parsed.hostname or str(metadata.get("ip") or asset.asset)
-    return {
-        "host": host,
-        "url": str(redirect_url or probe_url or asset.asset),
-        "source": asset.source,
-        "alive": alive,
-        "status_code": status_code,
-        "title": title,
-        "server": server,
-        "tls": tls,
-        "tls_error": tls_error,
-        "tls_san": tls_san,
-        "redirect_url": redirect_url,
-        "content_length": probe_metadata.get("content_length") or metadata.get("content_length"),
-        "favicon_hash": favicon_hash,
-        "asset_type": asset.asset_type,
-        "high_value": high_value,
-        "noise": noise,
-        "confirmation_score": confirmation_score,
-    }
-
-
-def _confirm_assets_concurrently(
-    query_assets: list[Asset],
-    settings: Settings,
-    task_index: int,
-    task_total: int,
-    progress: Progress = None,
-) -> list[dict[str, Any]]:
-    """Confirm assets concurrently according to config.ini probe_workers."""
-    if not query_assets:
-        return []
-    confirmed_assets: list[dict[str, Any] | None] = [None] * len(query_assets)
-    executor = concurrent.futures.ThreadPoolExecutor(max_workers=settings.probe_workers)
-    try:
-        futures = [executor.submit(_confirm_asset, asset, settings) for asset in query_assets]
-        for asset_index, (asset, future) in enumerate(zip(query_assets, futures), start=1):
-            _progress(progress, f"任务 {task_index}/{task_total} 探活确认 {asset_index}/{len(query_assets)}：{_short_text(asset.asset, 100)}")
-            try:
-                confirmed = future.result(timeout=settings.asset_timeout)
-            except concurrent.futures.TimeoutError:
-                future.cancel()
-                confirmed = _dead_confirmation(asset, "probe_timeout")
-            except Exception as exc:  # noqa: BLE001
-                # 单个资产探活异常（如 RemoteDisconnected）降级为不可达，不中断整轮采集
-                confirmed = _dead_confirmation(asset, f"probe_error:{exc.__class__.__name__}")
-            confirmed_assets[asset_index - 1] = confirmed
-            _progress(
-                progress,
-                "任务 "
-                f"{task_index}/{task_total} 探活结果 {asset_index}/{len(query_assets)}："
-                f"alive={confirmed.get('alive')}，status={confirmed.get('status_code')}，"
-                f"score={confirmed.get('confirmation_score')}",
-            )
-    finally:
-        executor.shutdown(wait=False, cancel_futures=True)
-    return [item for item in confirmed_assets if item is not None]
-
-
-def _dead_confirmation(asset: Asset, reason: str) -> dict[str, Any]:
-    probe_url = _asset_probe_url(asset)
-    tls_result = inspect_tls_certificate(probe_url or asset.asset, timeout=3.0) if str(probe_url or asset.asset).startswith("https://") else {"tls_error": None, "san": []}
-    parsed = urlparse(str(probe_url or asset.asset))
-    metadata = dict(asset.metadata or {})
-    host = parsed.hostname or str(metadata.get("ip") or asset.asset)
-    return {
-        "host": host,
-        "url": str(probe_url or asset.asset),
-        "source": asset.source,
-        "alive": False,
-        "status_code": None,
-        "title": None,
-        "server": None,
-        "tls": {"https": str(probe_url or "").startswith("https://")},
-        "tls_error": tls_result.get("tls_error"),
-        "tls_san": tls_result.get("san") or [],
-        "redirect_url": None,
-        "content_length": None,
-        "favicon_hash": None,
-        "asset_type": asset.asset_type,
-        "high_value": _is_high_value(asset, None),
-        "noise": True,
-        "confirmation_score": 0.0,
-        "skipped_reason": reason,
-    }
-
-
 def _tls_summary_from_queries(queries_tested: list[dict[str, Any]]) -> dict[str, int]:
     summary = {"checked": 0, "san_mismatch": 0, "expired": 0, "self_signed": 0, "protocol_error": 0}
     for query in queries_tested:
@@ -275,36 +162,6 @@ def _tls_summary_from_queries(queries_tested: list[dict[str, Any]]) -> dict[str,
             if error in summary:
                 summary[error] += 1
     return summary
-
-
-def _asset_probe_url(asset: Asset) -> str:
-    value = str(asset.asset or "").strip()
-    if value.startswith(("http://", "https://")):
-        return value
-    if asset.asset_type in {"domain", "ip"} and value:
-        port = (asset.metadata or {}).get("port")
-        if port and str(port) not in {"80", "443"}:
-            return f"http://{value}:{port}"
-        return f"https://{value}"
-    return value
-
-
-def _confirmed_statistics(confirmed_assets: list[dict[str, Any]]) -> dict[str, Any]:
-    total = len(confirmed_assets)
-    alive_count = sum(1 for item in confirmed_assets if item.get("alive"))
-    high_value_count = sum(1 for item in confirmed_assets if item.get("high_value"))
-    noise_count = sum(1 for item in confirmed_assets if item.get("noise"))
-    return {
-        "total_hits": total,
-        "confirmed_count": sum(1 for item in confirmed_assets if item.get("confirmation_score", 0) >= 0.5),
-        "alive_assets": alive_count,
-        "dead_assets": total - alive_count,
-        "high_value_assets": high_value_count,
-        "noise_assets": noise_count,
-        "alive_rate": _rate(alive_count, total),
-        "high_value_rate": _rate(high_value_count, total),
-        "noise_rate": _rate(noise_count, total),
-    }
 
 
 def _query_asset_statistics(query_assets: list[Asset]) -> dict[str, Any]:
@@ -326,48 +183,10 @@ def _query_asset_statistics(query_assets: list[Asset]) -> dict[str, Any]:
     }
 
 
-def _status_alive(status_code: object) -> bool:
-    try:
-        code = int(status_code)
-    except (TypeError, ValueError):
-        return False
-    return 200 <= code < 500
-
-
 def _is_high_value(asset: Asset, title: object) -> bool:
     haystack = " ".join([asset.asset, str(title or ""), " ".join(asset.tags or [])]).lower()
     keywords = ("sso", "cas", "vpn", "oa", "gitlab", "jenkins", "harbor", "api", "admin", "auth", "login", "教务", "图书馆")
     return any(keyword in haystack for keyword in keywords)
-
-
-def _is_noise(asset: Asset, status_code: object, title: object) -> bool:
-    try:
-        code = int(status_code)
-    except (TypeError, ValueError):
-        code = None
-    title_text = str(title or "").strip().lower()
-    return bool("噪音资产" in asset.tags or code in {403, 404} or (asset.asset_type == "url" and not title_text))
-
-
-def _confirmation_score(alive: bool, high_value: bool, noise: bool, status_code: object, title: object, favicon_hash: object) -> float:
-    score = 0.2
-    if alive:
-        score += 0.4
-    if high_value:
-        score += 0.15
-    if title:
-        score += 0.1
-    if favicon_hash:
-        score += 0.05
-    try:
-        code = int(status_code)
-    except (TypeError, ValueError):
-        code = None
-    if code and 200 <= code < 400:
-        score += 0.1
-    if noise:
-        score -= 0.25
-    return round(max(0.0, min(1.0, score)), 4)
 
 
 def _rate(count: int, total: int) -> float:

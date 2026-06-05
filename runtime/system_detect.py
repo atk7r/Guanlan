@@ -42,7 +42,7 @@ def detect_environment() -> dict[str, Any]:
 def _httpx_cli_available() -> bool:
     """检测 pd httpx CLI（ProjectDiscovery，区别于 Python httpx 库）。
 
-    路径取环境变量 HTTPX_PD_PATH，默认 pdhttpx；缺失不致命，仅供降级提示。
+    路径取环境变量 HTTPX_PD_PATH，默认 pdhttpx；缺失会在环境校验中显著提示。
     """
     import shutil
 

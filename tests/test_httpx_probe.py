@@ -2,6 +2,7 @@
 
 import json
 import unittest
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest import mock
 
@@ -72,6 +73,10 @@ class HttpxProbeMappingTest(unittest.TestCase):
         command = run_mock.call_args.args[0]
         for flag in ("-json", "-cdn", "-tls-grab", "-favicon"):
             self.assertIn(flag, command)
+
+    def test_small_batch_timeout_floor_is_below_old_120_seconds(self):
+        settings = replace(self.settings, probe_workers=10)
+        self.assertEqual(httpx_probe._proc_timeout(["http://a.edu"], settings, 5), 65)
 
 
 class HttpxProbeDegradeTest(unittest.TestCase):

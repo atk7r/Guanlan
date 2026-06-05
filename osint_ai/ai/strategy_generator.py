@@ -19,11 +19,8 @@ def generate_tasks(target: str, size: int = 100) -> List[Dict[str, object]]:
     """
     target = target.strip().lower().rstrip(".")
     tasks: List[Dict[str, object]] = [
-        {"collector": "dns", "target": target, "priority": "high"},
-        {"collector": "real_ip", "target": target, "priority": "medium"},
-        {"collector": "quake", "query": f'domain:"{target}"', "size": size, "priority": "high"},
         {"collector": "fofa", "query": f'domain="{target}"', "size": size, "priority": "high"},
-        {"collector": "alive_probe", "targets": [f"https://{target}", f"http://{target}"], "priority": "medium"},
+        {"collector": "quake", "query": f'domain:"{target}"', "size": size, "priority": "high"},
     ]
     errors = validate_tasks(tasks)
     if errors:

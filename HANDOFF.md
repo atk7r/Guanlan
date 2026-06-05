@@ -8,7 +8,7 @@
 - 当前分支：`feat/collect-normalizer-dedup-probe`
 - 远端状态：远端最新提交仍为 `66616eb`；当前工作区有未提交的流程修复、依赖、测试与文档同步改动
 - 最新提交：`66616eb feat: asset_map.html 同源簇拓扑区块 (3b-3)`
-- 当前基线：309 个单元测试通过（2026-06-06 本地验证）；`compileall` 通过
+- 当前基线：311 个单元测试通过（2026-06-06 本地验证）；`compileall` 通过
 - config 状态：`apps/config/config.ini` 当前 `dev = false`（full 模式），未提交；不要为测试改回 dev
 - 文档状态：`CLAUDE.md`、`README.md`、`osint_mcp/README.md`、`API.md`、`agents/strategy_agent/README.md`、本文件已同步
 
@@ -64,7 +64,18 @@ strategy tasks
   -> 写 collect JSON: assets / normalized_assets / asset_clusters / verification_summary
 ```
 
-落点：`agents/collect_agent/full/workflow_full.py`、`agents/collect_agent/dev/workflow_dev.py`、`osint_ai/normalizers/bridge.py`、`agents/collect_agent/asset_verification.py`。验证：`python -m unittest discover -s tests -p "test_*.py"`，307 项通过。
+落点：`agents/collect_agent/full/workflow_full.py`、`agents/collect_agent/dev/workflow_dev.py`、`osint_ai/normalizers/bridge.py`、`agents/collect_agent/asset_verification.py`。验证：`python -m unittest discover -s tests -p "test_*.py"`，311 项通过。
+
+## 最新完成（2026-06-06，探活流程优化删减）
+
+- **删闲置 web 探活**：`alive_probe.py` 原有两套 web 探活，实际只用 pdhttpx(`httpx_probe.py`)。删除闲置的 `probe_target`/`async_probe_target`/`alive_probe`/`async_alive_probe` 及专属辅助(~260 行)，文件只剩 TLS/失败分类工具(`inspect_tls_certificate`/`classify_probe_failure`/`_classify_tls_error`)，由 `service_probe` 依赖。
+- **alive_probe collector 彻底移除**：从 `dispatcher`、`agents/strategy_agent/schemas.py` 与 `osint_ai/schemas.py`(ALLOWED_COLLECTORS/enum/task 校验)、`strategy_generator.generate_tasks`、`worker_pool`、`ai_output_validation.validate_query_tasks`(原静默 continue 改显式报错，附带修复非法 collector 静默放过的漏洞)全部清除。task collector 体系现统一为四源 fofa/quake/zerozone/hunter，与核心约束对齐。**保留** `osint_ai/schemas.py` 的 `source_confidence` dns/real_ip(verify 产出资产来源层要用，勿混删)。
+- **dispatcher 死分支清理**：`dns`/`real_ip` collector 分支走不到(策略不产、`query_tasks_only` 不放行)，已删；`dns_lookup`/`analyze_real_ip` 仍由 verify 阶段直接调用，函数本身保留。
+- **real_ip 瘦身**：verify 唯一活跃调用已传 `include_live_cert=False`/`include_mx=False`，证书 SAN 在探活阶段 pdhttpx `-tls-grab` 已拿。删 `_cert_san_names`/`_mx_records` 及证书/MX 参数与逻辑。**保留** `historical` 逻辑(与 cdn_bypass 绑定，见待办 D 级)。
+- **性能/一致性**：`_proc_timeout` 下限按目标数缩放(单目标 120→65s)；web 端口常量收敛为 `service_probe.WEB_PORTS`/`HTTPS_PORTS`；`_mark_attempted` 删死参数 `probe_targets`；`classify_tls_error`→`_classify_tls_error`(降 private)。
+- **pdhttpx 转必装**：`runtime_validate` 把 `httpx_cli_available=false` 升为 fatal；`help.md` 标 pdhttpx 为必装核心依赖。
+- 全量 311 测试通过、compileall 通过；report reachability 分层不变(实测 nuist confirmed/pending/low 不变)。
+- 方案文档：`docs/plan-probe-cleanup.md`(第一批)、`docs/plan-probe-cleanup-phase2.md`(第二批 + 架构发现)；环境配置 `help.md`。
 
 ## 最新完成（2026-06-06，归一幂等治本修复）
 
@@ -205,5 +216,6 @@ python -c "from agents.strategy_agent.strategy_generator import generate_tasks; 
 - 已完成确定性 query 语法检查器（`ai_output_validation.validate_query_syntax`），并接入 `validate_strategy_tasks`。
 - 已完成 AI 输出校验闭环：5 类 AI 产物各有确定性 validator。
 - 可选：灰度开启 education 分类的 `semantic_dedup=true` 并实跑评估。
+- 🟡 **待决策（探活 D 级）**：`cdn_bypass` 在当前架构下恒空——候选 IP 来自 real_ip 的 `historical_ips`，但采集链路从不喂历史 DNS，故 `_candidate_ips` 恒空、`cdn_bypass` 永远返回 `[]`。路线 X（删 `cdn_bypass` + real_ip 历史逻辑 + `httpx_probe_hostbound`）或路线 Y（接历史 DNS 源激活），待定。详见 `docs/plan-probe-cleanup-phase2.md` D 级。
 - 🟡 **待确认**：有 `ZEROZONE_KEY_ID` 的运行环境中再打一次真实 0.zone API，确认成功响应原始 `code` 字段；本次环境无 key，代码已兼容 `200` / `"200"`。
 - 🟡 **待修正**：ZeroZone 查询语法 `_zerozone_field` 中 `domain` 键缺字段前缀、`title`/`service` 操作符与 API 文档不一致，详见 `API.md` 0.zone 节「代码对照」表。

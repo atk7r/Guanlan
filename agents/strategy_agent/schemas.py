@@ -28,7 +28,7 @@ FORBIDDEN_TASK_FIELDS = {
     "x-quake-token",
 }
 
-ALLOWED_COLLECTORS = {"quake", "fofa", "zerozone", "hunter", "dns", "alive_probe", "real_ip"}
+ALLOWED_COLLECTORS = {"quake", "fofa", "zerozone", "hunter"}
 HINT_COLLECTORS = {"quake", "fofa", "zerozone", "hunter"}
 
 
@@ -122,10 +122,6 @@ def _validate_task(task: Dict[str, Any]) -> None:
         raise ValueError(f"collector must be one of {sorted(ALLOWED_COLLECTORS)}")
     if collector in {"quake", "fofa", "zerozone", "hunter"} and not task.get("query"):
         raise ValueError(f"{collector} task requires query")
-    if collector in {"dns", "real_ip"} and not task.get("target"):
-        raise ValueError(f"{collector} task requires target")
-    if collector == "alive_probe" and not (task.get("target") or task.get("targets")):
-        raise ValueError("alive_probe task requires target or targets")
     if "size" in task:
         size = int(task["size"])
         if size < 1 or size > 10000:

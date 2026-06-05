@@ -151,7 +151,7 @@ class WorkerPool:
                 f"奇安信鹰图 / Hunter 未配置 {HUNTER_KEY_HINT}，已跳过 Hunter 查询",
                 f"在本机环境变量中配置 {HUNTER_KEY_HINT} 任一变量后重试",
             )
-        if collector in {"quake", "fofa", "zerozone", "hunter", "alive_probe"} and importlib.util.find_spec("httpx") is None:
+        if collector in {"quake", "fofa", "zerozone", "hunter"} and importlib.util.find_spec("httpx") is None:
             return ("未安装 httpx，已跳过异步 HTTP 采集任务", "运行 pip install -r requirements.txt 后重试")
         return None
 
@@ -165,8 +165,6 @@ def _error_message(collector: str) -> str:
         return "0.zone 查询失败，可能是网络、额度或查询语法问题"
     if collector == "hunter":
         return "奇安信鹰图 / Hunter 查询失败，可能是网络、额度、代理或查询语法问题"
-    if collector == "alive_probe":
-        return "存活探测失败，可能是网络、目标不可达或 TLS 问题"
     if collector == "dns":
         return "DNS 解析失败，可能是域名不存在或网络 DNS 不可用"
     if collector == "real_ip":
@@ -183,8 +181,6 @@ def _error_suggestion(collector: str) -> str:
         return "检查 ZEROZONE_KEY_ID、网络连接和 query 语法"
     if collector == "hunter":
         return f"检查 {HUNTER_KEY_HINT}、Hunter 代理配置、网络连接和 query 语法"
-    if collector == "alive_probe":
-        return "检查目标 URL、网络连接和超时设置"
     if collector == "dns":
         return "检查目标域名和本机 DNS 配置"
     if collector == "real_ip":

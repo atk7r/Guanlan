@@ -17,6 +17,8 @@ def validate_environment(summary: dict[str, Any]) -> dict[str, Any]:
         fatal_errors.append("Python 版本不满足要求，要求 Python >= 3.10")
     if not bool(summary.get("httpx_installed")):
         fatal_errors.append("未安装 httpx，请在当前 venv 中运行 python -m pip install httpx")
+    if not bool(summary.get("httpx_cli_available")):
+        fatal_errors.append("pdhttpx 未安装，web 探活不可用，已确认可达资产将全部缺失；请安装 ProjectDiscovery httpx 并配置 HTTPX_PD_PATH 或 PATH")
     if not bool(summary.get("output_writable")):
         fatal_errors.append("output/ 目录不可写")
     if not bool(summary.get("venv")):

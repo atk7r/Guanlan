@@ -8,18 +8,14 @@ collector 之间的边界层。
 from __future__ import annotations
 
 import logging
-import asyncio
 from typing import Any, Dict, Iterable, List
 
-from osint_ai.collectors.alive_probe import alive_probe, async_alive_probe
-from osint_ai.collectors.dns import dns_lookup
 from osint_ai.collectors.fofa import async_fofa_search, fofa_search
 from osint_ai.collectors.hunter import async_hunter_search, hunter_search
 from osint_ai.collectors.quake import async_quake_search, quake_search
-from osint_ai.collectors.real_ip import analyze_real_ip, import_historical_dns
 from osint_ai.collectors.zerozone import async_zerozone_search, zerozone_search
 from osint_ai.config import Settings
-from osint_ai.rate_limiter import RateLimiter, retry_async
+from osint_ai.rate_limiter import RateLimiter
 from osint_ai.schemas import Asset, CollectionTask, dedupe_assets, source_confidence_for
 from osint_ai.error_log import ErrorRecorder
 from osint_ai.task_queue import TaskQueue
@@ -82,19 +78,6 @@ def dispatch_task(
             end_time=task_data.get("end_time"),
             settings=settings,
         )
-    elif task.collector == "dns":
-        if not task.target:
-            return []
-        assets = dns_lookup(task.target, timeout=settings.timeout)
-    elif task.collector == "alive_probe":
-        assets = alive_probe(task.targets, settings=settings)
-    elif task.collector == "real_ip":
-        if not task.target:
-            return []
-        historical_path = task_data.get("historical_dns_path")
-        historical_dns = import_historical_dns(str(historical_path)) if historical_path else []
-        cert_sans = task_data.get("cert_sans") or []
-        assets = analyze_real_ip(task.target, historical_dns=historical_dns, cert_sans=cert_sans, timeout=settings.timeout)
     else:
         logger.warning("Unknown collector: %s", task.collector)
         return []
@@ -161,30 +144,6 @@ async def async_dispatch_task(
             retry=retry,
             backoff=backoff,
         )
-    elif task.collector == "dns":
-        async def _dns() -> List[Asset]:
-            return await asyncio.wait_for(asyncio.to_thread(dns_lookup, task.target or "", settings.timeout), timeout=settings.timeout)
-
-        assets = await retry_async(_dns, retry, backoff)
-    elif task.collector == "alive_probe":
-        assets = await async_alive_probe(task.targets, settings=settings, timeout=settings.timeout, retry=retry, backoff=backoff)
-    elif task.collector == "real_ip":
-        historical_path = task_data.get("historical_dns_path")
-        historical_dns = import_historical_dns(str(historical_path)) if historical_path else []
-        cert_sans = task_data.get("cert_sans") or []
-        async def _real_ip() -> List[Asset]:
-            return await asyncio.wait_for(
-                asyncio.to_thread(
-                    analyze_real_ip,
-                    task.target or "",
-                    historical_dns=historical_dns,
-                    cert_sans=cert_sans,
-                    timeout=settings.timeout,
-                ),
-                timeout=settings.timeout,
-            )
-
-        assets = await retry_async(_real_ip, retry, backoff)
     else:
         logger.warning("Unknown collector: %s", task.collector)
         return []

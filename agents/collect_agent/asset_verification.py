@@ -16,7 +16,7 @@ from osint_ai.collectors.cdn_bypass import cdn_bypass
 from osint_ai.collectors.dns import dns_lookup
 from osint_ai.collectors.httpx_probe import httpx_probe
 from osint_ai.collectors.real_ip import analyze_real_ip
-from osint_ai.collectors.service_probe import is_web_port, service_probe_targets
+from osint_ai.collectors.service_probe import HTTPS_PORTS, is_web_port, service_probe_targets
 from osint_ai.config import Settings
 from osint_ai.schemas import Asset
 
@@ -50,7 +50,11 @@ def _verify_one_host(host: str, settings: Settings) -> tuple[bool, list[Asset], 
     if _is_ip(host):
         return True, [], analyze_real_ip(host, timeout=settings.timeout)
     dns_assets = dns_lookup(host, timeout=settings.timeout)
-    real_ip_assets = analyze_real_ip(host, timeout=settings.timeout, precomputed_dns=dns_assets)
+    real_ip_assets = analyze_real_ip(
+        host,
+        timeout=settings.timeout,
+        precomputed_dns=dns_assets,
+    )
     return False, dns_assets, real_ip_assets
 
 
@@ -90,7 +94,7 @@ def verify_assets_sync(assets: list[Asset], settings: Settings) -> tuple[list[As
         _accumulate_host_results(host_results, verification_assets, summary)
     alive_assets, probe_failures = _run_probes_sync(web_targets, service_pairs, settings)
     summary["alive_probe_assets"] = len(alive_assets)
-    _mark_attempted(assets, hosts, [], probe_failures)
+    _mark_attempted(assets, hosts, probe_failures)
     consumed = _enrich_origins_with_probes(assets, alive_assets)
     verification_assets.extend(probe for probe in alive_assets if id(probe) not in consumed)
     bypass_assets = cdn_bypass(alive_assets, _real_ip_assets(verification_assets), settings)
@@ -121,7 +125,7 @@ async def verify_assets_async(assets: list[Asset], settings: Settings) -> tuple[
         _accumulate_host_results(list(host_results), verification_assets, summary)
     alive_assets, probe_failures = await _run_probes_async(web_targets, service_pairs, settings)
     summary["alive_probe_assets"] = len(alive_assets)
-    _mark_attempted(assets, hosts, [], probe_failures)
+    _mark_attempted(assets, hosts, probe_failures)
     consumed = _enrich_origins_with_probes(assets, alive_assets)
     verification_assets.extend(probe for probe in alive_assets if id(probe) not in consumed)
     bypass_assets = await asyncio.to_thread(
@@ -272,7 +276,7 @@ def _probe_plan_for_asset(asset: Asset) -> list[tuple[str, object]]:
     if port.isdigit():
         port_int = int(port)
         if is_web_port(port_int):
-            scheme = "https" if port_int in {443, 8443} else "http"
+            scheme = "https" if port_int in HTTPS_PORTS else "http"
             return [("web", f"{scheme}://{_host_with_port(host, port, scheme)}")]
         return [("service", (host, port_int))]
     return [("web", f"https://{host}"), ("web", f"http://{host}")]
@@ -354,7 +358,6 @@ def _host_with_port(value: str, port: str, protocol: str) -> str:
 def _mark_attempted(
     assets: list[Asset],
     hosts: list[str],
-    probe_targets: list[str],
     probe_failures: dict[str, dict] | None = None,
 ) -> None:
     host_set = set(hosts)

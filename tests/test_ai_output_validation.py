@@ -77,10 +77,11 @@ class ValidateQueryTasksTests(unittest.TestCase):
         errors = validate_query_tasks(tasks)
         self.assertTrue(any("size must be clamped" in e for e in errors))
 
-    def test_non_mapping_collector_skipped(self) -> None:
-        # 非测绘 collector 不在这里做 query 语法校验（由结构校验处理）。
+    def test_non_mapping_collector_rejected(self) -> None:
+        # 策略任务只允许测绘 query collector；dns/real_ip 由 collect verify 阶段内部执行。
         tasks = [{"collector": "dns", "target": "pku.edu.cn"}]
-        self.assertEqual(validate_query_tasks(tasks), [])
+        errors = validate_query_tasks(tasks)
+        self.assertTrue(any("collector must be one of" in e for e in errors))
 
 
 class ValidateTargetProfileTests(unittest.TestCase):

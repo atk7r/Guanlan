@@ -74,7 +74,6 @@ class CollectDevDryRunTests(unittest.TestCase):
                 patch.object(workflow_dev, "PROJECT_ROOT", project_root),
                 patch.object(workflow_dev, "_load_tasks", return_value=([{"collector": "fofa", "query": 'domain="example.edu"', "size": 2, "priority": "high"}], False)),
                 patch.object(workflow_dev, "dispatch_task", return_value=[pending, confirmed_query_hit]),
-                patch.object(workflow_dev, "_confirm_assets_concurrently", return_value=[]),
                 patch.object(workflow_dev, "verify_assets_sync", return_value=([alive_confirmed], verification_summary)),
             ):
                 payload = workflow_dev.run_dev_workflow(args, {"network": "mocked"})
