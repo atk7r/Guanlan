@@ -17,6 +17,7 @@ from agents.collect_agent.asset_verification import query_tasks_only, verify_ass
 from agents.collect_agent.dev.query_benchmark import select_dev_queries
 from osint_ai.ai.semantic_cleaner import clean_assets
 from osint_ai.normalizers.bridge import normalize_legacy_assets
+from osint_ai.normalizers.cluster import cluster_assets
 from osint_ai.collectors.alive_probe import inspect_tls_certificate, probe_target
 from osint_ai.ai.strategy_bridge import load_ai_strategy, validate_strategy_tasks
 from osint_ai.ai.strategy_generator import generate_tasks
@@ -58,6 +59,7 @@ def run_dev_workflow(args: argparse.Namespace, environment_summary: dict[str, An
 
     finished_at = _utc_now()
     tls_summary = _tls_summary_from_queries(queries_tested)
+    normalized_list = normalize_legacy_assets(current_assets)
     target_profile_cached = (PROJECT_ROOT / "output" / "target_profile.json").exists()
     skipped_modules = ["target_intelligence", "query_intelligence", "strategy_reviewer", "report_agent", "cleanup", "security_check"]
     payload = _base_payload(target, "dev", created_at=started_at) | {
@@ -70,7 +72,8 @@ def run_dev_workflow(args: argparse.Namespace, environment_summary: dict[str, An
         },
         "skipped_modules": skipped_modules,
         "assets": [asset.to_dict() for asset in current_assets],
-        "normalized_assets": [asset.to_dict() for asset in normalize_legacy_assets(current_assets)],
+        "normalized_assets": [asset.to_dict() for asset in normalized_list],
+        "asset_clusters": cluster_assets(normalized_list, target),
         "tls_summary": tls_summary,
         "verification_summary": verification_summary,
         "errors": [record.__dict__ for record in errors.records],

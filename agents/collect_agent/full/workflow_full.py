@@ -15,6 +15,7 @@ from typing import Any, List
 from agents.collect_agent.asset_verification import query_tasks_only, verify_assets_async
 from osint_ai.ai.semantic_cleaner import clean_assets
 from osint_ai.normalizers.bridge import normalize_legacy_assets
+from osint_ai.normalizers.cluster import cluster_assets
 from osint_ai.ai.strategy_bridge import load_ai_strategy, validate_strategy_tasks
 from osint_ai.ai.strategy_generator import generate_tasks
 from agents.strategy_agent.strategy_library import build_tasks_from_template
@@ -44,6 +45,7 @@ def run_full_workflow(args: argparse.Namespace, environment_summary: dict[str, A
     verification_assets, verification_summary = asyncio.run(verify_assets_async(memory_writer.assets, settings))
 
     current_assets: List[Asset] = clean_assets([*memory_writer.assets, *verification_assets])[: settings.max_assets]
+    normalized_list = normalize_legacy_assets(current_assets)
 
     finished_at = _utc_now()
     payload = _base_payload(target, "full", created_at=started_at) | {
@@ -52,7 +54,8 @@ def run_full_workflow(args: argparse.Namespace, environment_summary: dict[str, A
         "strategy_summary": _strategy_summary(tasks, query_tasks, getattr(args, "strategy", None)),
         "verification_summary": verification_summary,
         "assets": [asset.to_dict() for asset in current_assets],
-        "normalized_assets": [asset.to_dict() for asset in normalize_legacy_assets(current_assets)],
+        "normalized_assets": [asset.to_dict() for asset in normalized_list],
+        "asset_clusters": cluster_assets(normalized_list, target),
         "errors": [record.__dict__ for record in errors.records],
         "summary": {
             "status": "ok",
