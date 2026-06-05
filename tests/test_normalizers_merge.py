@@ -58,6 +58,14 @@ class MergeTest(unittest.TestCase):
         self.assertEqual(out[0].metadata["owner_unit"], "苏州职业大学")
         self.assertNotIn("conflicts", out[0].metadata)
 
+    def test_unhashable_scalar_values_are_skipped(self):
+        a = mk("fofa", "list.example.com", 443, custom_list=["a"], custom_dict={"k": "v"})
+        b = mk("quake", "list.example.com", 443, custom_list=["b"], custom_dict={"k": "w"})
+        out = merge_normalized_assets([a, b])
+        self.assertEqual(len(out), 1)
+        self.assertNotIn("custom_list", out[0].metadata)
+        self.assertNotIn("custom_dict", out[0].metadata)
+
 
 if __name__ == "__main__":
     unittest.main()

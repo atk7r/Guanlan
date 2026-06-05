@@ -179,7 +179,7 @@ strategy-memory-agent.retrieve_strategy_hints
 - strategy-learning-agent 不只学习 FOFA/Quake 语句效果，还会把已确认或高质量资产中的标题、服务、响应头、banner、组织、协议、端口、主机分段、URL 路径等特征写入 `metrics.learned_query_terms`。
 - strategy-memory-agent 会把这些字段化特征转换为下一轮 FOFA/Quake query 补充，不只生成 `title` 字段查询，也会使用 `server`、`header`、`path/url`、`port`、`protocol` 等字段。
 - strategy-agent 在生成策略阶段读取本地记忆，生成迭代策略文件；不执行 collector。
-- collect-agent 先执行 FOFA/Quake query，再对进入本轮结果集的所有资产统一执行 DNS、real_ip、alive_probe 验证。
+- collect-agent 先执行 FOFA/Quake/0.zone/Hunter 测绘 query，再把四平台结果合规化为统一 Asset，按 `canonical_key` 合并并按唯一资产截断 `max_assets`，最后统一执行 DNS、real_ip、alive_probe 验证。
 - 策略模板只用于补充 FOFA/Quake query，不包含 DNS、real_ip、alive_probe 任务。
 - dev 和 full 模式都不会自动学习或写回 lessons；需要调用独立 learning/memory 流程更新策略记忆。
 

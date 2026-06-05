@@ -109,6 +109,9 @@ def _source_from_merged(asset: dict[str, Any]) -> str:
     for item in (asset.get("raw") or {}).get("merged_sources") or []:
         if isinstance(item, dict) and item.get("source") in {"fofa", "quake"}:
             return str(item["source"])
+    for source in (asset.get("metadata") or {}).get("sources") or []:
+        if source in {"fofa", "quake"}:
+            return str(source)
     return ""
 
 

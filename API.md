@@ -323,6 +323,62 @@ asn,asn_org,operator,country,province,city,timestamp            网络/地理/�
 
 > 0.zone 自带 `is_cdn` 字段，直接作 CDN 判定（本样例 is_cdn=0）。
 
+### 查询语法（site 模块）
+
+0.zone 的 `query_type: "site"` 支持 `&&`（AND）和 `||`（OR）逻辑运算符。
+`=` 为模糊匹配，`==` 为精确匹配。含特殊字符的值用双引号包裹。
+
+| 字段 | 语法 | 说明 |
+|------|------|------|
+| URL/子域名 | `url=nuist.edu.cn` | 域名模糊搜索 |
+| 根域名精确 | `root_domain==nuist.edu.cn` | 精确匹配根域 |
+| 网页标题 | `title=登录`（模糊）/ `title==CAS`（精确） | 中文标题建议用 `=` 防漏 |
+| IP | `ip=1.1.1.1` | |
+| 端口 | `port=80` | |
+| 服务 | `service=http` | |
+| HTML原文 | `html_banner==value` | |
+| Banner | `banner=value` | |
+| 组件 | `component=nginx` / `component==tomcat` | |
+| 状态码 | `status_code=200` | |
+| 国家/省/市 | `country=中国` / `province=北京` / `city=北京` | |
+| 所属公司 | `group=value` | |
+| 备案号 | `beian=value` | |
+| APP名称 | `app_name=value` | |
+
+组合示例：
+```
+nuist.edu.cn                                          → 裸域名作为关键词搜索
+url=nuist.edu.cn                                      → URL 模糊搜索
+root_domain==nuist.edu.cn                             → 根域名精确搜索
+root_domain==nuist.edu.cn&&title==统一身份认证         → 组合条件
+```
+
+### 代码对照（`query_builder.py` `_zerozone_field` vs API 文档）
+
+| key | 代码生成 | API 文档 | 差异 |
+|-----|---------|----------|------|
+| `domain` | `str(value)` 裸字符串 | `url=value` 或 `root_domain==value` | ❌ 缺字段前缀 |
+| `title` | `title=={v}` | `title={v}`(模糊) / `title=={v}`(精确) | ⚠️ 始终精确，中文易漏 |
+| `service` | `service=={v}` | `service=http`(单`=`) | ⚠️ 用了 `==` |
+| `port` | `port={v}` | `port=80` | ✅ |
+| `ip` | `ip={v}` | `ip=1.1.1.1` | ✅ |
+| `server` | `server_name=={v}` | API 未见 `server_name` 字段 | ❓ |
+| `body` | `html_banner=={v}` | `html_banner==value` | ✅ |
+| `url`/`host` | `url=={v}` | `url=value` | ⚠️ 用了 `==` |
+
+### 响应码判断（`zerozone.py:135`）
+
+```python
+if data.get("code") not in (0, "0", None):  # ← 当前代码
+```
+
+**疑似 bug**：根据 CSDN 官方示例，成功响应的 `code` 字段为 `200`（非 `0`）：
+```python
+if response_json['code'] != 200:  # ← 官方示例
+```
+
+若 API 确实返回 `code: 200`，则当前判断会将所有成功响应误判为错误，导致 `_parse_zerozone_results` 始终返回空列表。**需用真实 API 响应确认后修正。**
+
 ---
 
 ## 来源

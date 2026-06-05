@@ -58,7 +58,7 @@ def _merge_group(key: str, group: List[Asset]) -> Asset:
             if field in SET_FIELDS:
                 _union(set_acc.setdefault(field, []), value)
             else:
-                if value in (None, "", [], {}):
+                if value in (None, "", [], {}) or isinstance(value, (list, dict)):
                     continue
                 bucket = scalar_acc.setdefault(field, {})
                 bucket.setdefault(value, [])

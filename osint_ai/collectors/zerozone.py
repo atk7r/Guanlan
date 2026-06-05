@@ -132,7 +132,7 @@ def _payload(query: str, query_type: str, size: int, page: int, key_id: str) -> 
 
 def _parse_zerozone_results(data: Dict[str, Any], query: str, query_type: str = DEFAULT_QUERY_TYPE) -> List[Asset]:
     """Convert a 0.zone API response into Asset objects."""
-    if data.get("code") not in (0, "0", None):
+    if data.get("code") not in (0, "0", 200, "200", None):
         logger.warning("0.zone 查询返回错误响应")
         return []
     records = data.get("data") or data.get("data_list") or []

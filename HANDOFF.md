@@ -6,11 +6,11 @@
 
 - 日期：2026-06-05
 - 当前分支：`feat/collect-normalizer-dedup-probe`
-- 远端状态：本地与远端同步，已 push 至 `66616eb`
+- 远端状态：远端最新提交仍为 `66616eb`；当前工作区有未提交的流程修复、依赖、测试与文档同步改动
 - 最新提交：`66616eb feat: asset_map.html 同源簇拓扑区块 (3b-3)`
-- 当前基线：302 个单元测试通过（2026-06-05 本地验证）
-- config 状态：`apps/config/config.ini` 当前 `dev = true`（dev 参数已对齐 full：max_assets=200/http_timeout=5/enable_favicon=true），未提交
-- 文档状态：`CLAUDE.md`、`README.md`、`API.md`、`agents/strategy_agent/README.md`、本文件已同步
+- 当前基线：307 个单元测试通过（2026-06-05 本地验证）；`compileall` 通过
+- config 状态：`apps/config/config.ini` 当前 `dev = false`（full 模式），未提交；不要为测试改回 dev
+- 文档状态：`CLAUDE.md`、`README.md`、`osint_mcp/README.md`、`API.md`、`agents/strategy_agent/README.md`、本文件已同步
 
 ## 架构方向
 
@@ -31,7 +31,7 @@
 - 测试：`test_normalizers_{base,quake,fofa,hunter,zerozone,merge,bridge}.py`（~45 项）
 
 **T7–T8 接入与验证**
-- `workflow_dev` / `workflow_full` 写 collect JSON 时额外产出 `normalized_assets` + `asset_clusters`
+- `workflow_dev` / `workflow_full` 当前流程：四平台采集 → per-platform normalizer 合规化 → `canonical_key` 合并 → `max_assets` 按唯一资产截断 → DNS / real_ip / alive_probe 分流验证 → 重算 `reachability` → 写 `assets` / `normalized_assets` / `asset_clusters`
 - dev 采集参数对齐 full：max_assets=200 / http_timeout=5 / enable_favicon=true
 - 4 个真实采集健壮性修复（dev 单资产异常兜底 / alive_probe 捕获 RemoteDisconnected / httpx 子进程 UTF-8 解码 / last_seen 不当冲突）
 - 实测 jssvc.edu.cn：81 资产 → 58 normalized，多源合并 18，conflicts 7
@@ -47,22 +47,35 @@
 - `httpx_probe.py` / `service_probe.py` / `cdn_bypass.py`
 - `asset_verification.py` 重写探活分流 + CDN 三态 + cdn_type 回填
 
-## 未完成（核心缺口）
+## 当前采集流程（已修复）
 
-**采集流程顺序错误**：当前 `workflow_full.py:44-47` 实际顺序是：
-```python
-① dispatch 全部平台 → memory_writer.assets
-② verify_assets_async(memory_writer.assets)  # 对未去重资产直接探活
-③ clean_assets([采集, 验证])[:max_assets]     # 最后数组下标截断
-④ normalize_legacy_assets(...)                # 影子在最后
+```text
+strategy tasks
+  -> query_tasks_only()
+  -> 四平台采集：FOFA / Quake / zerozone / Hunter
+  -> per-platform normalizer 合规化为统一 Asset
+  -> merge_normalized_assets() 按 canonical_key 合并
+  -> [:max_assets] 按唯一 canonical_key 截断
+  -> verify_assets_sync/async()
+      -> DNS / real_ip
+      -> alive_probe 分流：web/http(s) 走 httpx_probe；非 web 端口走 service_probe
+      -> alive_probe 证据回填原资产；CDN bypass 补充真实 IP 线索
+  -> normalize_legacy_assets() 重算最终 reachability
+  -> 写 collect JSON: assets / normalized_assets / asset_clusters / verification_summary
 ```
-正确应该是：**①采集 → ②canonical_key 去重 → ③max_assets 截断（按 unique key 计数）→ ④再探活**。
-现在的"先探活后去重截断"导致：
-- Quake 资产被 DNS 膨胀挤到数组后半段一刀切掉
-- 探活对未去重资产执行（浪费 API 配额）
-- normalized/簇/报告都建立在不完整的数据集上
 
-需要改的代码：`workflow_full.py` 和 `workflow_dev.py` 的步骤顺序 + `max_assets` 截断方式（数组下标 → unique canonical_key 计数）。
+落点：`agents/collect_agent/full/workflow_full.py`、`agents/collect_agent/dev/workflow_dev.py`、`osint_ai/normalizers/bridge.py`、`agents/collect_agent/asset_verification.py`。验证：`python -m unittest discover -s tests -p "test_*.py"`，307 项通过。
+
+## 最新完成（2026-06-05，nuist full 阻塞修复）
+
+- 修复 `osint_ai/normalizers/merge.py`：标量冲突桶现在跳过 `list` / `dict` 等不可哈希值，避免 `bucket.setdefault(value, [])` 在 full workflow 合并阶段崩溃；新增 `tests/test_normalizers_merge.py::test_unhashable_scalar_values_are_skipped`。
+- 修复 `osint_ai/collectors/zerozone.py`：`_parse_zerozone_results()` 接受 `code` 为 `200` / `"200"` 的成功响应；新增 `tests/test_zerozone_collector.py::test_parse_code_200_response`。注意：当前进程、Windows User、Machine 环境均未配置 `ZEROZONE_KEY_ID`，本次无法打真实 0.zone API 验证原始 JSON，只能基于 `API.md` 官方示例兼容修复。
+- 修复 Hunter SOCKS 代理依赖：`.venv` 已安装 `socksio==1.0.0`，`requirements.txt` 显式增加 `socksio>=1.0.0`；已验证 `httpx.Client(proxy="socks5://...")` 不再在构造阶段抛 `ImportError`。
+- 修复 report 实时重算可达性兼容：`osint_ai/normalizers/bridge.py::_legacy_sources()` 现在识别规范化资产的 `metadata.sources`，避免 `assets_for_report()` 二次归一化时丢失 `alive_probe` 来源导致 report 显示 0 confirmed；新增 `tests/test_normalizers_bridge.py::test_reachability_confirmed_from_metadata_sources`。
+- 验证命令：`.venv\Scripts\python.exe -m unittest discover -s tests -p "test_*.py"`（307 项 OK）；`.venv\Scripts\python.exe -m compileall agents apps osint_ai osint_mcp runtime scripts tests main.py -q`（OK）。
+- nuist.edu.cn full 已跑通：`.venv\Scripts\python.exe main.py --target nuist.edu.cn --strategy output\strategy_agent\generated\nuist.edu.cn.iterated.json`。产物：`output/collect_agent/full_results/nuist.edu.cn_2026-06-05_235139.json`，`output/report_agent/nuist.edu.cn/report.md`，`asset_map.html`，`summary.json`。
+- 本次运行环境实际情况：FOFA 未配置 `FOFA_EMAIL` / `FOFA_KEY`；ZeroZone 未配置 `ZEROZONE_KEY_ID`；Hunter 未配置 `QIANXIN_HUNTER_API_KEY` / `QAX_HUNTER_API_KEY` / `QIANXIN_HUNTER_KEY`，因此 17 个 query 任务中 Quake 成功 4 个、跳过 13 个。collect 结果：`asset_count=157`，`verification_summary.input_assets=127`，`alive_probe_assets=118`，`alive_probe_failures=8`。
+- 按 `CLAUDE.md §2.1` 已读取摘要、生成 AI 资产语义分类、校验并保存 `output/report_agent/nuist.edu.cn/classification.json`，再带 `classification_path` 重新生成报告。报告分层：已确认可达 66、待验证 81、低质量 10；分类覆盖 157 个资产：认证 4、教学教务 22、图书馆 5、院系 32、OA 5、VPN 2、门户 65、基础设施 12、噪音 10。
 
 ## 旧的最近完成（保留）
 - 特征库去冗余（治本：改写入逻辑 + 回填历史）：`agents/strategy_memory_agent/feature_store.py` 三处瘦身——(1) term 不再存 `value`（key 即 value，`_iter_features` 早已 `record.get("value") or key` 兼容）；(2) lesson 溯源句不再逐 term 冗存（原 `_update_feature` 给每个 term `_append_unique("examples", lesson.lesson)`，同一句被复制到该轮所有 term，实测 982 条 examples 去重后仅 17 句、重复率 98%），改为去重上移到 store 顶层 `examples` 池（上限 `MAX_STORE_EXAMPLES=50`）；(3) 新增保守 `STOPWORDS`，`_clean_term` 整词命中即丢（the/and/welcome/page/test/http… 领域词 China/Education/Research 保守保留）。`_record_alias` 改用传入 canonical 比较（不再依赖被删的 `value`）。同步修 `scripts/backfill_feature_store_canonical.py`（不再写回 `value`/term 级 `examples`，`_record_alias` 加 canonical 参数），否则它会把冗余加回。新增一次性结构回填工具 `scripts/prune_feature_store.py`（默认 dry-run，`--write` 落盘：删 term 级 value/examples、溯源句上移、丢停用词 term）。已对真实库落盘：education `output/strategy_memory_agent/strategy_features/education-lessons.json` 626.7→355.2 KB（value_removed=790、examples_removed=790、停用词 term 删 28、examples 池 17），enterprise 同步瘦身；`feature_store_to_hints` 检索照常返回 hints。新增/更新测试：`test_feature_store_merge`（锁 term 无 value/examples、store 有 examples 池、停用词过滤）、新增 `test_prune_feature_store`；全量 211 测试通过、compileall 通过。注意：memory-agent MCP 常驻，改动后需重启该 server 生效。
@@ -181,10 +194,8 @@ python -c "from agents.strategy_agent.strategy_generator import generate_tasks; 
 
 ## 待办
 
-- **高优**：修复采集流程顺序。改 `workflow_full.py` 和 `workflow_dev.py`：
-  ① 四平台全部采集 → ② canonical_key 去重 + max_assets 截断（按 unique canonical_key 计数）→ ③ 探活。
-  根因：当前是先探活后截断，数组下标一刀切导致 Quake 资产被 DNS 膨胀挤出。已验证 Quake 返回数据充沛（nuist total=3316），修复后预计源分布大幅改善。
-- 可选：`config.ini` 改回 `dev = false`（full 默认模式），当前 dev=true
 - 已完成确定性 query 语法检查器（`ai_output_validation.validate_query_syntax`），并接入 `validate_strategy_tasks`。
 - 已完成 AI 输出校验闭环：5 类 AI 产物各有确定性 validator。
 - 可选：灰度开启 education 分类的 `semantic_dedup=true` 并实跑评估。
+- 🟡 **待确认**：有 `ZEROZONE_KEY_ID` 的运行环境中再打一次真实 0.zone API，确认成功响应原始 `code` 字段；本次环境无 key，代码已兼容 `200` / `"200"`。
+- 🟡 **待修正**：ZeroZone 查询语法 `_zerozone_field` 中 `domain` 键缺字段前缀、`title`/`service` 操作符与 API 文档不一致，详见 `API.md` 0.zone 节「代码对照」表。

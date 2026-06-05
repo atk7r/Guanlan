@@ -65,6 +65,30 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(sorted(m["sources"]), ["fofa", "quake"])
         self.assertIn("title", m["conflicts"])
 
+    def test_sources_raw_records_mined(self):
+        a = Asset(
+            asset="https://a.edu",
+            asset_type="url",
+            source="fofa",
+            raw={
+                "sources_raw": {
+                    "fofa": [{"host": "https://a.edu", "ip": "1.1.1.1", "port": "443", "title": "门户"}],
+                    "quake": [
+                        {
+                            "ip": "1.1.1.1",
+                            "port": 443,
+                            "service": {"name": "http/ssl", "http": {"host": "a.edu", "title": "认证"}},
+                        }
+                    ],
+                }
+            },
+            metadata={"canonical_key": "a.edu"},
+        )
+        out = normalize_legacy_assets([a])
+        self.assertEqual(len(out), 1)
+        self.assertEqual(sorted(out[0].metadata["sources"]), ["fofa", "quake"])
+        self.assertIn("title", out[0].metadata["conflicts"])
+
     def test_reachability_confirmed_from_alive_probe(self):
         fofa = Asset(asset="https://a.edu", asset_type="url", source="fofa",
                      raw={"source_record": {"host": "https://a.edu", "title": "门户"}}, metadata={})
@@ -74,6 +98,23 @@ class BridgeTest(unittest.TestCase):
         c = next(o for o in out if o.metadata["canonical_key"] == "a.edu")
         self.assertEqual(c.metadata["reachability"], "confirmed")
         self.assertIn("alive_probe", c.metadata["sources"])
+
+    def test_reachability_confirmed_from_metadata_sources(self):
+        asset = Asset(
+            asset="https://a.edu",
+            asset_type="url",
+            source="fofa",
+            raw={},
+            metadata={
+                "canonical_key": "a.edu",
+                "host": "a.edu",
+                "status_code": 200,
+                "title": "统一认证",
+                "sources": ["fofa", "alive_probe"],
+            },
+        )
+        out = normalize_legacy_assets([asset])
+        self.assertEqual(out[0].metadata["reachability"], "confirmed")
 
     def test_reachability_low_on_404(self):
         ap = Asset(asset="https://b.edu", asset_type="url", source="alive_probe", raw={},

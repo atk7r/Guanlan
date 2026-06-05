@@ -42,9 +42,10 @@ def run_full_workflow(args: argparse.Namespace, environment_summary: dict[str, A
     errors = ErrorRecorder()
     settings = Settings.from_mode("full")
     summary = asyncio.run(_dispatch_query_phases(query_tasks, settings=settings, writer=memory_writer, errors=errors))
-    verification_assets, verification_summary = asyncio.run(verify_assets_async(memory_writer.assets, settings))
+    probe_assets = _prepare_probe_assets(memory_writer.assets, settings.max_assets)
+    verification_assets, verification_summary = asyncio.run(verify_assets_async(probe_assets, settings))
 
-    current_assets: List[Asset] = clean_assets([*memory_writer.assets, *verification_assets])[: settings.max_assets]
+    current_assets: List[Asset] = clean_assets(normalize_legacy_assets([*probe_assets, *verification_assets]))
     normalized_list = normalize_legacy_assets(current_assets)
 
     finished_at = _utc_now()
@@ -72,6 +73,11 @@ def run_full_workflow(args: argparse.Namespace, environment_summary: dict[str, A
     }
     _write_json(result_path, payload)
     return payload | {"paths": {"collect_result": result_path.as_posix()}}
+
+
+def _prepare_probe_assets(assets: list[Asset], max_assets: int) -> list[Asset]:
+    """Normalize platform hits, merge by canonical_key, then cap unique assets before probing."""
+    return normalize_legacy_assets(assets)[:max_assets]
 
 
 async def _dispatch_query_phases(

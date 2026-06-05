@@ -67,6 +67,13 @@ def _platform_records(asset: Asset) -> List[tuple]:
     """挖出 (source, 原始record)：主 raw.source_record + merged_sources 里各源的。"""
     out: List[tuple] = []
     raw = asset.raw or {}
+    sources_raw = raw.get("sources_raw")
+    if isinstance(sources_raw, dict):
+        for source, records in sources_raw.items():
+            for record in _as_list(records):
+                if isinstance(record, dict) and "legacy_metadata" in record:
+                    continue
+                out.append((str(source), record))
     main = raw.get("source_record")
     if main is not None:
         out.append((asset.source, main))
@@ -83,6 +90,9 @@ _MEANINGLESS_TITLES = {"403 forbidden", "404 not found", "error", "forbidden", "
 
 def _legacy_sources(asset: Asset) -> set:
     srcs = {asset.source}
+    for source in (asset.metadata or {}).get("sources") or []:
+        if source:
+            srcs.add(str(source))
     for item in (asset.raw or {}).get("merged_sources") or []:
         if isinstance(item, dict) and item.get("source"):
             srcs.add(str(item["source"]))

@@ -40,6 +40,26 @@ class ZerozoneParserTests(unittest.TestCase):
         self.assertEqual(assets[0].metadata["title"], "Example Mail")
         self.assertEqual(assets[0].metadata["ip"], "192.0.2.10")
 
+    def test_parse_code_200_response(self) -> None:
+        data = {
+            "code": 200,
+            "message": "success",
+            "data": [
+                {
+                    "ip": "192.0.2.11",
+                    "port": "443",
+                    "url": "https://login.example.com",
+                    "title": "Login",
+                    "service": "https",
+                }
+            ],
+        }
+
+        assets = _parse_zerozone_results(data, query="example.com", query_type="site")
+
+        self.assertEqual(len(assets), 1)
+        self.assertEqual(assets[0].asset, "https://login.example.com")
+
     def test_parse_error_response_returns_empty(self) -> None:
         self.assertEqual(_parse_zerozone_results({"code": 1, "message": "invalid key"}, "q"), [])
 

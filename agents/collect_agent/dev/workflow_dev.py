@@ -15,6 +15,7 @@ from urllib.parse import urlparse
 
 from agents.collect_agent.asset_verification import query_tasks_only, verify_assets_sync
 from agents.collect_agent.dev.query_benchmark import select_dev_queries
+from agents.collect_agent.full.workflow_full import _prepare_probe_assets
 from osint_ai.ai.semantic_cleaner import clean_assets
 from osint_ai.normalizers.bridge import normalize_legacy_assets
 from osint_ai.normalizers.cluster import cluster_assets
@@ -111,9 +112,6 @@ def _execute_dev_tasks(tasks: list[dict[str, Any]], errors: ErrorRecorder, setti
     assets: list[Asset] = []
     queries_tested: list[dict[str, Any]] = []
     for index, task in enumerate(tasks, start=1):
-        if len(assets) >= settings.max_assets:
-            _progress(progress, f"已达到 dev max_assets={settings.max_assets}，停止后续资产确认")
-            break
         collector = str(task.get("collector") or "unknown")
         query_assets: list[Asset] = []
         query = _short_text(task.get("query"))
@@ -121,8 +119,6 @@ def _execute_dev_tasks(tasks: list[dict[str, Any]], errors: ErrorRecorder, setti
         try:
             _progress(progress, f"任务 {index}/{len(tasks)} 调用 collector：{collector}")
             query_assets = clean_assets(dispatch_task(task, settings=settings, rate_limiter=rate_limiter))
-            remaining_assets = max(0, settings.max_assets - len(assets))
-            query_assets = query_assets[:remaining_assets]
             assets.extend(query_assets)
             _progress(progress, f"任务 {index}/{len(tasks)} collector 返回资产 {len(query_assets)} 个")
         except Exception as exc:  # noqa: BLE001
@@ -135,13 +131,10 @@ def _execute_dev_tasks(tasks: list[dict[str, Any]], errors: ErrorRecorder, setti
                 "检查 query 语法、网络和本地 collector 配置",
                 status="failed",
             )
-        confirmed_assets = _confirm_assets_concurrently(query_assets, settings, index, len(tasks), progress)
-        stats = _confirmed_statistics(confirmed_assets)
+        stats = _query_asset_statistics(query_assets)
         _progress(
             progress,
-            f"任务 {index}/{len(tasks)} 完成：confirmed={stats['confirmed_count']}，"
-            f"alive={stats['alive_assets']}，noise={stats['noise_assets']}，"
-            f"alive_rate={stats['alive_rate']}",
+            f"任务 {index}/{len(tasks)} 完成：assets={stats['total_hits']}，noise={stats['noise_assets']}",
         )
         queries_tested.append(
             {
@@ -149,12 +142,14 @@ def _execute_dev_tasks(tasks: list[dict[str, Any]], errors: ErrorRecorder, setti
                 "query": task.get("query"),
                 "size": task.get("size"),
                 "priority": task.get("priority"),
-                "confirmed_assets": confirmed_assets,
+                "confirmed_assets": [],
                 "statistics": stats,
             }
         )
-    verification_assets, verification_summary = verify_assets_sync(assets, settings)
-    return queries_tested, clean_assets([*assets, *verification_assets]), verification_summary
+    probe_assets = _prepare_probe_assets(assets, settings.max_assets)
+    _progress(progress, f"canonical_key 去重后资产 {len(probe_assets)} 个，开始 DNS / real_ip / alive_probe 分流验证")
+    verification_assets, verification_summary = verify_assets_sync(probe_assets, settings)
+    return queries_tested, clean_assets(normalize_legacy_assets([*probe_assets, *verification_assets])), verification_summary
 
 
 def _confirm_asset(asset: Asset, settings: Settings) -> dict[str, Any]:
@@ -307,6 +302,25 @@ def _confirmed_statistics(confirmed_assets: list[dict[str, Any]]) -> dict[str, A
         "high_value_assets": high_value_count,
         "noise_assets": noise_count,
         "alive_rate": _rate(alive_count, total),
+        "high_value_rate": _rate(high_value_count, total),
+        "noise_rate": _rate(noise_count, total),
+    }
+
+
+def _query_asset_statistics(query_assets: list[Asset]) -> dict[str, Any]:
+    total = len(query_assets)
+    high_value_count = sum(
+        1 for asset in query_assets if _is_high_value(asset, (asset.metadata or {}).get("title"))
+    )
+    noise_count = sum(1 for asset in query_assets if "噪音资产" in asset.tags)
+    return {
+        "total_hits": total,
+        "confirmed_count": 0,
+        "alive_assets": 0,
+        "dead_assets": 0,
+        "high_value_assets": high_value_count,
+        "noise_assets": noise_count,
+        "alive_rate": 0.0,
         "high_value_rate": _rate(high_value_count, total),
         "noise_rate": _rate(noise_count, total),
     }

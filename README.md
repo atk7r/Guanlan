@@ -7,8 +7,11 @@
 ```text
 collect_server(MCP)
   -> workflow(dev/full)
-  -> collectors(fofa/quake/zerozone/hunter + 后置 dns/real_ip/alive_probe)
-  -> semantic_cleaner
+  -> collectors(fofa/quake/zerozone/hunter)
+  -> normalizers(per-platform -> 统一 Asset)
+  -> merge(canonical_key 去重) + max_assets 按唯一资产截断
+  -> verification(DNS / real_ip / alive_probe: httpx_probe 或 service_probe 分流)
+  -> semantic_cleaner + reachability 重算
   -> report_writer(Markdown 报告 + asset_map.html 资产图)
 ```
 
@@ -36,6 +39,7 @@ target_intelligence(画像) -> retrieve_hints(记忆)
 
 - 代码不直接调用 LLM；AI/skill 结果作为 JSON 参数传入。
 - 策略模板与确定性兜底策略共用分层源策略：FOFA/Quake 作为基础测绘源；0.zone 配置 `ZEROZONE_KEY_ID` 后按组织关联/攻击面意图单独生成查询；奇安信鹰图 / Hunter 有 key 时作为国内补充源动态追加；模板不包含 DNS、real_ip、alive_probe 任务。
+- collect workflow 必须先把四平台返回合规化为统一 Asset，再按 `canonical_key` 合并并按唯一资产截断 `max_assets`，最后才进入 DNS / real_ip / alive_probe 验证。
 - 资产“已确认可达”只能来自本轮 `alive_probe`。
 - 输出路径锚定项目根，不依赖当前工作目录。
 - 不读 `.env`，不输出完整 secret，不保存 body 全文。
@@ -251,4 +255,5 @@ asset-mapping-viz/
 - With `ZEROZONE_KEY_ID`, strategy generation adds separate 0.zone organization-association / attack-surface queries instead of translating FOFA/Quake queries mechanically.
 - With a 奇安信鹰图 / Hunter key, strategy generation appends Hunter as a domestic mapping supplement.
 - Full mode dispatches FOFA/Quake/0.zone first, then Hunter if configured.
+- Full and dev mode normalize platform hits, merge by `canonical_key`, cap by unique assets, then run DNS / real_ip / alive_probe verification.
 - Strategy files remain query-only: no `dns`, `real_ip`, or `alive_probe` tasks.

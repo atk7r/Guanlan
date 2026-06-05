@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from agents.collect_agent.full import workflow_full
 from osint_ai.error_log import ErrorRecorder
+from osint_ai.schemas import Asset
 from osint_ai.worker_pool import ExecutionSummary
 
 
@@ -36,6 +37,45 @@ class QueryPhaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(calls, [["fofa", "quake", "zerozone"], ["hunter"]])
         self.assertEqual(summary.success_tasks, 4)
         self.assertEqual(summary.total_tasks, 4)
+
+
+class ProbeAssetPreparationTests(unittest.TestCase):
+    def test_prepare_probe_assets_normalizes_merges_then_truncates(self) -> None:
+        assets = [
+            Asset(
+                asset="https://a.edu",
+                asset_type="url",
+                source="fofa",
+                raw={"source_record": {"host": "https://a.edu", "ip": "1.1.1.1", "port": "443", "title": "A"}},
+                metadata={},
+            ),
+            Asset(
+                asset="a.edu",
+                asset_type="domain",
+                source="quake",
+                raw={
+                    "source_record": {
+                        "ip": "1.1.1.1",
+                        "port": 443,
+                        "service": {"name": "http/ssl", "http": {"host": "a.edu", "title": "A2"}},
+                    }
+                },
+                metadata={},
+            ),
+            Asset(
+                asset="https://b.edu:8080",
+                asset_type="url",
+                source="fofa",
+                raw={"source_record": {"host": "https://b.edu:8080", "port": "8080", "title": "B"}},
+                metadata={},
+            ),
+        ]
+
+        prepared = workflow_full._prepare_probe_assets(assets, max_assets=1)
+
+        self.assertEqual(len(prepared), 1)
+        self.assertEqual(prepared[0].metadata["canonical_key"], "a.edu")
+        self.assertEqual(sorted(prepared[0].metadata["sources"]), ["fofa", "quake"])
 
 
 if __name__ == "__main__":

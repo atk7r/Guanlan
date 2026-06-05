@@ -50,6 +50,7 @@ class CollectDevDryRunTests(unittest.TestCase):
                 "title": "SSO Login",
                 "server": "nginx",
                 "final_url": "https://sso.example.edu",
+                "probe_origin": "https://sso.example.edu",
                 "tls": {"https": True},
                 "tls_error": None,
             },
