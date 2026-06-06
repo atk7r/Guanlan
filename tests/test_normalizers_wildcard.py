@@ -41,7 +41,15 @@ def _scene():
 
 
 def _wild_resolver(hosts):
-    return {h: {"a": ["1.1.1.1"], "cname": []} for h in hosts}
+    return {h: {"a": ["1.1.1.1"], "cname": []} for h in hosts if h.endswith(".pass.lygtc.edu.cn")}
+
+
+def _apex_resolver(hosts):
+    return {
+        h: {"a": ["218.92.34.196"], "cname": []}
+        for h in hosts
+        if h.endswith(".a.edu.cn") or h.endswith(".a.cn")
+    }
 
 
 def _hosts(assets):
@@ -142,6 +150,69 @@ class WildcardCollapseTests(unittest.TestCase):
         self.assertNotIn("_.pass.lygtc.edu.cn", kept_ip.metadata["resolved_domains"])
         self.assertIn(REAL_CAS, kept_ip.metadata["resolved_domains"])
         self.assertTrue(any("_.pass.lygtc.edu.cn" in cluster["members"] for cluster in clusters))
+
+    def test_apex_wildcard_keeps_real_root_and_true_sites(self):
+        noise = [dom(f"ghost{i}.a.edu.cn", status=502) for i in range(8)]
+        root = dom("a.edu.cn", status=200, title="root")
+        true_child = dom("jwxt.a.edu.cn", status=302)
+
+        out, clusters = collapse_wildcards(
+            [root, true_child, *noise], "a.edu.cn", min_members=8, resolve_fn=_apex_resolver
+        )
+
+        hosts = _hosts(out)
+        self.assertEqual(len(clusters), 1)
+        self.assertEqual(clusters[0]["zone"], "a.edu.cn")
+        self.assertEqual(clusters[0]["catchall_status"], 502)
+        self.assertEqual(clusters[0]["count"], 8)
+        self.assertIn("a.edu.cn", hosts)
+        self.assertIn("jwxt.a.edu.cn", hosts)
+        self.assertIn("泛解析", next(asset for asset in out if asset.asset == "a.edu.cn").tags)
+        self.assertEqual([asset for asset in out if asset.asset == "a.edu.cn" and asset.source == "wildcard"], [])
+        for item in noise:
+            self.assertNotIn(item.asset, hosts)
+
+    def test_apex_wildcard_preserves_named_403_when_catchall_is_502(self):
+        noise = [dom(f"ghost{i}.a.edu.cn", status=502) for i in range(8)]
+        waf = dom("shenji.a.edu.cn", status=403)
+
+        out, clusters = collapse_wildcards(
+            [waf, *noise], "a.edu.cn", min_members=8, resolve_fn=_apex_resolver
+        )
+
+        self.assertEqual(len(clusters), 1)
+        self.assertIn("shenji.a.edu.cn", _hosts(out))
+        self.assertNotIn("shenji.a.edu.cn", clusters[0]["members"])
+
+    def test_apex_wildcard_supports_multiple_roots(self):
+        assets = [dom(f"ghost{i}.a.edu.cn", status=502) for i in range(8)]
+        assets.extend(dom(f"ghost{i}.a.cn", status=502) for i in range(8))
+
+        out, clusters = collapse_wildcards(
+            assets, "a.edu.cn", roots=["a.cn"], min_members=8, resolve_fn=_apex_resolver
+        )
+
+        self.assertEqual([cluster["zone"] for cluster in clusters], ["a.cn", "a.edu.cn"])
+        self.assertEqual(_hosts(out), {"a.cn", "a.edu.cn"})
+        self.assertTrue(all(asset.source == "wildcard" for asset in out))
+
+    def test_apex_wildcard_active_negative_no_collapse(self):
+        assets = [dom(f"ghost{i}.a.edu.cn", status=502) for i in range(8)]
+        out, clusters = collapse_wildcards(
+            assets, "a.edu.cn", min_members=8, resolve_fn=lambda hosts: {}
+        )
+
+        self.assertEqual(clusters, [])
+        self.assertEqual(_hosts(out), _hosts(assets))
+
+    def test_apex_wildcard_without_dnsx_no_collapse(self):
+        assets = [dom("a.edu.cn", status=200), *[dom(f"ghost{i}.a.edu.cn", status=502) for i in range(8)]]
+        out, clusters = collapse_wildcards(
+            assets, "a.edu.cn", min_members=8, resolve_fn=None
+        )
+
+        self.assertEqual(clusters, [])
+        self.assertEqual(_hosts(out), _hosts(assets))
 
     def test_passive_collapse_by_ratio(self):
         # 无 resolve_fn，按噪音占比(10/12≈0.83 ≥ 0.8)被动判通配

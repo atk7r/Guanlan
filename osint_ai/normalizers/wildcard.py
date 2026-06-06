@@ -110,9 +110,24 @@ def _is_synthetic_host(host: str, zone: str) -> bool:
     return False
 
 
+def _normalize_roots(target: str, roots: Optional[List[str]] = None) -> List[str]:
+    values = [target, *(roots or [])]
+    normalized: List[str] = []
+    for value in values:
+        root = str(value or "").strip().lower().rstrip(".")
+        if root and root not in normalized:
+            normalized.append(root)
+    return normalized
+
+
+def _root_for_host(host: str, roots: List[str]) -> Optional[str]:
+    matches = [root for root in roots if host != root and host.endswith("." + root)]
+    return max(matches, key=len) if matches else None
+
+
 def _parent_suffixes(host: str, target: str) -> List[str]:
     """host 在 target 之下的严格中间后缀(不含 host 自身、不含 target 及以上)。"""
-    if not host.endswith("." + target):
+    if host == target or not host.endswith("." + target):
         return []
     labels = host.split(".")
     depth = len(target.split("."))
@@ -151,10 +166,18 @@ def _confirm_wildcard(suffix: str, members: List[str], host_assets: Dict[str, Li
     return bool(members) and noise / len(members) >= same_fp_ratio
 
 
+def _matches_catchall_status(assets: List[Asset], catchall: Any) -> bool:
+    statuses = _host_statuses(assets)
+    if catchall is None:
+        return not statuses
+    return catchall in statuses
+
+
 def prune_wildcard_noise(
     assets: List[Asset],
     target: str,
     *,
+    roots: Optional[List[str]] = None,
     min_members: int = WILDCARD_MIN_MEMBERS,
     resolve_fn: Optional[ResolveFn] = None,
 ) -> Tuple[List[Asset], List[dict]]:
@@ -162,28 +185,40 @@ def prune_wildcard_noise(
 
     返回 (保留的 assets, pruned_clusters)。resolve_fn 不可用时不做任何剪枝。
     """
-    target = str(target or "").strip().lower().rstrip(".")
-    if not target or resolve_fn is None:
+    root_list = _normalize_roots(target, roots)
+    if not root_list or resolve_fn is None:
         return assets, []
 
     try:
         host_assets: Dict[str, List[Asset]] = {}
+        host_roots: Dict[str, str] = {}
         for asset in assets:
             if asset.asset_type not in {"domain", "url"}:
                 continue
             host = clean_host(asset.asset)
-            if not host or host == target or not host.endswith("." + target):
+            if not host:
+                continue
+            root = _root_for_host(host, root_list)
+            if root is None:
                 continue
             host_assets.setdefault(host, []).append(asset)
+            host_roots[host] = root
         hosts = list(host_assets)
         if not hosts:
             return assets, []
 
         child_count: Counter = Counter()
+        root_count: Counter = Counter()
         for host in hosts:
-            for suffix in _parent_suffixes(host, target):
+            root = host_roots[host]
+            root_count[root] += 1
+            for suffix in _parent_suffixes(host, root):
                 child_count[suffix] += 1
-        candidates = [suf for suf, count in child_count.items() if count >= min_members]
+        candidates = {
+            suf for suf, count in child_count.items() if count >= min_members
+        } | {
+            root for root, count in root_count.items() if count >= min_members
+        }
         if not candidates:
             return assets, []
 
@@ -274,6 +309,7 @@ def collapse_wildcards(
     assets: List[Asset],
     target: str,
     *,
+    roots: Optional[List[str]] = None,
     min_members: int = WILDCARD_MIN_MEMBERS,
     same_fp_ratio: float = WILDCARD_SAME_FP_RATIO,
     resolve_fn: Optional[ResolveFn] = None,
@@ -283,37 +319,50 @@ def collapse_wildcards(
 
     返回 (收敛后的 assets, wildcard_clusters)。任一环异常/不满足阈值时原样返回，绝不丢真实资产。
     """
-    target = str(target or "").strip().lower().rstrip(".")
-    if not target:
+    root_list = _normalize_roots(target, roots)
+    if not root_list:
         return _pre_only_result(assets, pre_pruned)
 
     # 1. 收集 target 严格子域的 domain/url 资产，按 host 归并
     host_assets: Dict[str, List[Asset]] = {}
+    host_roots: Dict[str, str] = {}
     for asset in assets:
         if asset.asset_type not in {"domain", "url"}:
             continue
         host = clean_host(asset.asset)
-        if not host or host == target or not host.endswith("." + target):
+        if not host:
+            continue
+        root = _root_for_host(host, root_list)
+        if root is None:
             continue
         host_assets.setdefault(host, []).append(asset)
+        host_roots[host] = root
     hosts = list(host_assets)
     if not hosts:
         return _pre_only_result(assets, pre_pruned)
 
     # 2. 候选后缀:子域数 >= min_members 的中间后缀
     child_count: Counter = Counter()
+    root_count: Counter = Counter()
     for host in hosts:
-        for suffix in _parent_suffixes(host, target):
+        root = host_roots[host]
+        root_count[root] += 1
+        for suffix in _parent_suffixes(host, root):
             child_count[suffix] += 1
-    candidates = [suf for suf, count in child_count.items() if count >= min_members]
+    root_candidates = {root for root, count in root_count.items() if count >= min_members}
+    candidates = {suf for suf, count in child_count.items() if count >= min_members} | root_candidates
     if not candidates:
         return _pre_only_result(assets, pre_pruned)
 
     # 3. 逐候选确认通配
-    confirmed = {
-        suf for suf in candidates
-        if _confirm_wildcard(suf, _members_of(suf, hosts), host_assets, resolve_fn, same_fp_ratio)
-    }
+    confirmed: set[str] = set()
+    for suffix in candidates:
+        if suffix in root_candidates:
+            if resolve_fn is not None and _active_wildcard(suffix, resolve_fn) is True:
+                confirmed.add(suffix)
+            continue
+        if _confirm_wildcard(suffix, _members_of(suffix, hosts), host_assets, resolve_fn, same_fp_ratio):
+            confirmed.add(suffix)
     if not confirmed:
         return _pre_only_result(assets, pre_pruned)
 
@@ -326,14 +375,18 @@ def collapse_wildcards(
     representatives: List[Asset] = []
     for suffix in minimal:
         members = _members_of(suffix, hosts)
-        noise_hosts = sorted(h for h in members if _is_noise(host_assets[h]))
+        noise_candidates = sorted(h for h in members if _is_noise(host_assets[h]))
+        status_counter = Counter(s for h in noise_candidates for s in _host_statuses(host_assets[h]))
+        catchall = status_counter.most_common(1)[0][0] if status_counter else None
+        noise_hosts = sorted(
+            h for h in noise_candidates
+            if _matches_catchall_status(host_assets[h], catchall)
+        )
         if len(noise_hosts) < min_members:
             continue
         for host in noise_hosts:
             for asset in host_assets[host]:
                 collapsed_ids.add(id(asset))
-        status_counter = Counter(s for h in noise_hosts for s in _host_statuses(host_assets[h]))
-        catchall = status_counter.most_common(1)[0][0] if status_counter else None
         clusters.append({
             "zone": suffix,
             "catchall_status": catchall,
@@ -341,21 +394,14 @@ def collapse_wildcards(
             "members": noise_hosts,
             "phase": "post_probe",
         })
-        apex_kept = [a for h in members if h == suffix and not _is_noise(host_assets[h]) for a in host_assets[h]]
-        if apex_kept:
-            for asset in apex_kept:  # 真实 apex:保留并打泛解析标
-                if "泛解析" not in asset.tags:
-                    asset.tags = [*asset.tags, "泛解析"]
-        else:
-            total_count = len(noise_hosts) + sum(
-                int(cluster.get("count") or 0)
-                for cluster in pre_pruned or []
-                if str(cluster.get("zone") or "").strip().lower().rstrip(".") == suffix
-            )
-            representatives.append(_make_representative(suffix, total_count, catchall))
 
     merged_clusters = merge_wildcard_clusters(pre_pruned or [], clusters)
     kept = [a for a in assets if id(a) not in collapsed_ids]
+    for cluster in merged_clusters:
+        zone = cluster["zone"]
+        for asset in kept:
+            if clean_host(asset.asset) == zone and "泛解析" not in asset.tags:
+                asset.tags = [*asset.tags, "泛解析"]
 
     # 为每个簇 zone 补代表:跳过已建代表、以及保留下来的同名真实 apex（避免同 host 重复）。
     # 覆盖所有路径——含「只在探活前剪、探活后无塌缩」的 zone（否则它只有簇明细、缺代表）。

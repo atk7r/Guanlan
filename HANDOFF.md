@@ -6,10 +6,9 @@
 
 - 日期：2026-06-07
 - 当前分支：`feat/collect-normalizer-dedup-probe`
-- 最新提交：`72810a3 feat: AI 资产分类输入补 resolved_domains/real_ips`
-- 本轮提交线（6 个，均已 commit 本分支，未推远端）：
-  `72810a3`(AI分类补字段) ← `a347856`(docstring修) ← `8d4b44e`(dev复用full管线) ← `c2cfa51`(报告展示域名↔IP引用+清归属噪音) ← `735846b`(泛解析剪枝/塌缩+域名↔IP引用+IP归属+探活口径) ← `a5c59e7`(测活/归一修复+dnsx/cdncheck)
-- 当前基线：351 个单元测试通过（2026-06-07 本地验证）；`compileall` 通过
+- 最新提交：本次提交（顶点通配泛解析收敛修复，见 `git log -1`）
+- 本轮提交线（均已 commit 本分支，未推远端）：见 `git log --oneline`
+- 当前基线：358 个单元测试通过（2026-06-07 本地验证）；`compileall` 通过
 - config 状态：`apps/config/config.ini` `dev = false`（full 模式）
 - 文档状态：`CLAUDE.md`、本文件已同步本轮改动
 
@@ -24,7 +23,7 @@
 
 - **探活可达口径统一**：`is_meaningful_title`（`text_utils`）—— 错误页标题（403/404 及 5xx 网关/服务错误）不算有意义；`bridge._reachability`、`report._asset_layer`、`asset_verification._merge_probe_evidence` 三处同口径，修「200 但页面是错误页」误判已确认可达 + 标签打架。
 - **merge 多源冲突标量化**：`merge.py` 冲突字段写单一代表标量 + `field_conflicts` 另存，消除 `{值:[源]}` dict 泄漏到 title/status_code。
-- **泛解析（通配 DNS）收敛** `osint_ai/normalizers/wildcard.py`（新）：探活前 `prune_wildcard_noise`（仅剪明显合成名：hex/深嵌套/_/acme/localhost，省 alive_probe + 保 max_assets 名额）+ 探活后 `collapse_wildcards`（噪音收敛成后缀 apex 代表 + 顶层 `wildcard_clusters`，保真实服务），并清理存活 IP `resolved_domains` 里的噪音残留。报告加「泛解析簇」小节。
+- **泛解析（通配 DNS）收敛** `osint_ai/normalizers/wildcard.py`：探活前 `prune_wildcard_noise`（仅剪明显合成名：hex/深嵌套/_/acme/localhost，省 alive_probe + 保 max_assets 名额）+ 探活后 `collapse_wildcards`（噪音收敛成后缀 apex 代表 + 顶层 `wildcard_clusters`，保真实服务），并清理存活 IP `resolved_domains` 里的噪音残留。2026-06-07 追加修复：支持 `roots` 多根域和根域顶点通配（如 `*.a.edu.cn` / `*.a.cn`）；顶点候选只接受 dnsx 主动确认；塌缩只收「噪音且状态等于 catchall_status」的成员，WAF 403/状态偏离的命名子域保留待验证；真实 root 资产保留并打「泛解析」标，不生成重复代表。报告加「泛解析簇」小节。
 - **域名↔IP 双向引用（B1）**：`asset_verification._link_domain_ips` 给域名挂 `real_ips`、IP 挂 `resolved_domains`（IP 仍独立资产，跳过 IP 自引用）；`bridge._derived_from_legacy` 透传 + `merge.SET_FIELDS` 并集保留，两次归一不丢；报告 Markdown「关联」列 + asset_map「真实IP/归属」展示。
 - **IP 归属兜底修正（B2）**：`report_writer._fallback_category` 用 `resolved_domains`/`probable_cdn` 判 IP 归属（含目标根域→core，云上/无关联→third_party），不再把云上 IP 默认归本校。
 - **AI 分类输入补字段**：`read_collect_json` 摘要视图 `_compact_asset` 暴露 `resolved_domains`/`real_ips`，`asset_classification` skill schema + guidance 接收，AI 归属与兜底同源。
@@ -68,7 +67,8 @@ strategy tasks
   -> 四平台采集：FOFA / Quake / zerozone / Hunter
   -> per-platform normalizer 合规化为统一 Asset
   -> merge_normalized_assets() 按 canonical_key 合并
-  -> prune_wildcard_noise() 探活前剪明显合成的通配噪音子域（dnsx 主动确认；省探活+保名额）
+  -> _roots_from_tasks() 从 query 的 domain="..." / domain:"..." 抽取目标根域集合
+  -> prune_wildcard_noise() 探活前剪明显合成的通配噪音子域（dnsx 主动确认；支持多根域/顶点通配；省探活+保名额）
   -> [:max_assets] 按唯一 canonical_key 截断
   -> verify_assets_sync/async()
       -> dnsx 批量解析 host 的 A/CNAME（缺失回退 socket dns_lookup）
@@ -79,11 +79,11 @@ strategy tasks
       -> _link_domain_ips() 域名挂 real_ips / IP 挂 resolved_domains（双向引用，IP 仍独立）
          注：cdn_bypass 仍在调用链，但依赖历史 DNS、当前架构下恒空（待办 D 级）
   -> normalize_legacy_assets() 重算最终 reachability（幂等，保留 WAF/cdn tag）
-  -> collapse_wildcards() 探活后塌缩通配噪音为代表 + wildcard_clusters，清 IP resolved_domains 噪音
+  -> collapse_wildcards() 探活后塌缩通配噪音为代表 + wildcard_clusters，顶点通配仅主动确认；状态偏离 catchall 的 WAF/命名子域保留；清 IP resolved_domains 噪音
   -> 写 collect JSON: assets / normalized_assets / asset_clusters / wildcard_clusters / verification_summary
 ```
 
-full 与 dev 共用 `run_collect_pipeline(mode)`（仅输出目录/`mode`/路径键不同，dev 不出报告）。落点：`agents/collect_agent/full/workflow_full.py`、`agents/collect_agent/dev/workflow_dev.py`、`osint_ai/normalizers/{bridge,wildcard,merge}.py`、`agents/collect_agent/asset_verification.py`。验证：`python -m unittest discover -s tests -p "test_*.py"`，351 项通过。
+full 与 dev 共用 `run_collect_pipeline(mode)`（仅输出目录/`mode`/路径键不同，dev 不出报告）。落点：`agents/collect_agent/full/workflow_full.py`、`agents/collect_agent/dev/workflow_dev.py`、`osint_ai/normalizers/{bridge,wildcard,merge}.py`、`agents/collect_agent/asset_verification.py`。验证：`python -m unittest discover -s tests -p "test_*.py"`，358 项通过。
 
 ## 最新完成（2026-06-06，dnsx 批量 DNS 替代 socket）
 
@@ -252,7 +252,7 @@ python -c "from agents.strategy_agent.strategy_generator import generate_tasks; 
 
 - 已完成确定性 query 语法检查器（`ai_output_validation.validate_query_syntax`），并接入 `validate_strategy_tasks`。
 - 已完成 AI 输出校验闭环：5 类 AI 产物各有确定性 validator。
-- 已完成（2026-06-07）：泛解析探活前剪枝 + 探活后塌缩、域名↔IP 双向引用(B1)、IP 归属兜底修正(B2)、AI 分类输入补 `resolved_domains`/`real_ips`、`dev=full` 管线统一。
+- 已完成（2026-06-07）：泛解析探活前剪枝 + 探活后塌缩（含多根域/顶点通配/WAF 状态保护）、域名↔IP 双向引用(B1)、IP 归属兜底修正(B2)、AI 分类输入补 `resolved_domains`/`real_ips`、`dev=full` 管线统一。
 - 🟢 可选优化（未做，纯性能、与功能正交）：探测层提速 —— A 轴(DNS/cdncheck/real_ip)∥B 轴(探活)并发；`service_probe` 串行改线程池；`cdn_bypass` 每域名子进程并发；裸域名 https+http 双探交 pdhttpx 自判。
 - 可选：灰度开启 education 分类的 `semantic_dedup=true` 并实跑评估。
 - 🟡 **待决策（探活 D 级）**：`cdn_bypass` 在当前架构下恒空——候选 IP 来自 real_ip 的 `historical_ips`，但采集链路从不喂历史 DNS，故 `_candidate_ips` 恒空、`cdn_bypass` 永远返回 `[]`。路线 X（删 `cdn_bypass` + real_ip 历史逻辑 + `httpx_probe_hostbound`）或路线 Y（接历史 DNS 源激活），待定；已完成方案文档详见 git 历史。

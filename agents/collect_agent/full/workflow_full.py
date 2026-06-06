@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, List
@@ -43,20 +44,23 @@ def run_collect_pipeline(args: argparse.Namespace, environment_summary: dict[str
     result_path = PROJECT_ROOT / "output" / "collect_agent" / subdir / f"{target}_{timestamp}.json"
     tasks = _load_tasks(args, target)
     query_tasks = query_tasks_only(tasks)
+    roots = _roots_from_tasks(tasks, target)
     memory_writer = MemoryResultWriter()
     errors = ErrorRecorder()
     settings = Settings.from_mode(mode)
     summary = asyncio.run(_dispatch_query_phases(query_tasks, settings=settings, writer=memory_writer, errors=errors))
     normalized_assets = normalize_legacy_assets(memory_writer.assets)
     wildcard_resolver = (lambda hosts: resolve_dns(hosts, timeout=settings.timeout)) if dnsx_available() else None
-    normalized_assets, pre_pruned = prune_wildcard_noise(normalized_assets, target, resolve_fn=wildcard_resolver)
+    normalized_assets, pre_pruned = prune_wildcard_noise(
+        normalized_assets, target, roots=roots, resolve_fn=wildcard_resolver
+    )
     probe_assets = normalized_assets[: settings.max_assets]
     verification_assets, verification_summary = asyncio.run(verify_assets_async(probe_assets, settings))
 
     current_assets: List[Asset] = clean_assets(normalize_legacy_assets([*probe_assets, *verification_assets]))
     # 泛解析塌缩:把通配噪音子域收敛成代表 + 簇明细(dnsx 可用走主动探测，否则按占比被动判定)
     current_assets, wildcard_clusters = collapse_wildcards(
-        current_assets, target, resolve_fn=wildcard_resolver, pre_pruned=pre_pruned
+        current_assets, target, roots=roots, resolve_fn=wildcard_resolver, pre_pruned=pre_pruned
     )
     normalized_list = normalize_legacy_assets(current_assets)
 
@@ -130,6 +134,25 @@ def _load_tasks(args: argparse.Namespace, target: str) -> list[dict[str, Any]]:
     if template_tasks:
         return validate_strategy_tasks(template_tasks)
     return validate_strategy_tasks(generate_tasks(target, size=getattr(args, "size", 100)))
+
+
+_DOMAIN_QUERY_RE = re.compile(r'domain\s*[:=]\s*"([^"]+)"', re.IGNORECASE)
+
+
+def _roots_from_tasks(tasks: list[dict[str, Any]], target: str) -> list[str]:
+    roots: list[str] = []
+
+    def add(value: object) -> None:
+        root = str(value or "").strip().lower().rstrip(".")
+        if root and root not in roots:
+            roots.append(root)
+
+    add(target)
+    for task in tasks:
+        query = str(task.get("query") or "")
+        for match in _DOMAIN_QUERY_RE.finditer(query):
+            add(match.group(1))
+    return roots
 
 
 class MemoryResultWriter:

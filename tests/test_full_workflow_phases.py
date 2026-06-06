@@ -78,5 +78,21 @@ class ProbeAssetPreparationTests(unittest.TestCase):
         self.assertEqual(sorted(prepared[0].metadata["sources"]), ["fofa", "quake"])
 
 
+class RootExtractionTests(unittest.TestCase):
+    def test_roots_from_tasks_extracts_domain_scope(self) -> None:
+        tasks = [
+            {"collector": "fofa", "query": 'domain="a.edu.cn" && title="portal"'},
+            {"collector": "quake", "query": 'domain:"a.cn" AND service:"http"'},
+            {"collector": "hunter", "query": 'domain = "A.EDU.CN"'},
+        ]
+
+        self.assertEqual(workflow_full._roots_from_tasks(tasks, "a.edu.cn"), ["a.edu.cn", "a.cn"])
+
+    def test_roots_from_tasks_falls_back_to_target(self) -> None:
+        tasks = [{"collector": "fofa", "query": 'title="portal"'}]
+
+        self.assertEqual(workflow_full._roots_from_tasks(tasks, "a.edu.cn"), ["a.edu.cn"])
+
+
 if __name__ == "__main__":
     unittest.main()

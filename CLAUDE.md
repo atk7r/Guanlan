@@ -352,6 +352,7 @@ output/strategy_agent/generated/
 - `merged_sources` 或 `verified_by` 包含 `alive_probe`，且状态码/标题满足条件，才可说“已确认可达”。
 - SSO/VPN/Admin/API/登录等关键词只有在已确认可达后才能进入高价值入口判断。
 - WAF 403 不直接当噪声，通常留在待验证。
+- 泛解析收敛必须保守：探活前只剪“明显合成主机名”（hex/深嵌套/_/acme/localhost 等），不得按“解析到通配 IP”剪；顶点通配（如 `*.a.edu.cn`）只接受 dnsx 主动确认；探活后只塌缩“噪声且状态等于 catchall_status”的成员，状态偏离的命名子域（如 WAF 403/临时 502）继续保留待验证。
 - `tls_error = san_mismatch` 不作为高价值入口依据。
 
 AI 资产语义分类：
