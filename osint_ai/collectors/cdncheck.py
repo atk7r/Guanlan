@@ -62,6 +62,9 @@ def _parse_record(record: Dict[str, object]) -> Optional[tuple[str, dict]]:
         "cloud": _as_bool(record.get("cloud")),
         "provider": str(provider),
     }
+    # edge = 任一边缘（cdn/waf/cloud）。cdncheck 把 cloudflare 归 waf、google 归 cdn，
+    # real_ip 判「是否非真实源站 IP」时三者都算边缘，故统一聚合到 edge 供调用方消费。
+    info["edge"] = info["cdn"] or info["waf"] or info["cloud"]
     return str(ip), info
 
 
@@ -86,7 +89,7 @@ def classify_cdn(ips: Iterable[str], timeout: Optional[float] = None) -> Optiona
         logger.warning("未找到 cdncheck CLI（%s），CDN 判断回退手写规则", bin_path)
         return None
 
-    command = [bin_path, "-json", "-silent"]
+    command = [bin_path, "-jsonl", "-silent"]
     try:
         proc = subprocess.run(
             command,

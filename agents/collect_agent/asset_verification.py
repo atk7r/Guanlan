@@ -9,12 +9,11 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
-from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 
 from osint_ai.collectors.cdn_bypass import cdn_bypass
 from osint_ai.collectors.cdncheck import classify_cdn
-from osint_ai.collectors.dns import dns_lookup
+from osint_ai.collectors.dns import dns_lookup_batch
 from osint_ai.collectors.httpx_probe import httpx_probe
 from osint_ai.collectors.real_ip import analyze_real_ip
 from osint_ai.collectors.service_probe import HTTPS_PORTS, is_web_port, service_probe_targets
@@ -42,17 +41,28 @@ def query_tasks_only(tasks: list[dict]) -> list[dict]:
     return [task for task in tasks if str(task.get("collector") or "").lower() in {"fofa", "quake", "zerozone", "hunter"}]
 
 
-def _resolve_host(host: str, settings: Settings) -> tuple[str, bool, list[Asset], list[str]]:
-    """阶段1：只做 DNS 解析。返回 (host, 是否为 IP, dns 资产, 该 host 的 IP 列表)。
+def _resolve_hosts(hosts: list[str], settings: Settings) -> list[tuple]:
+    """阶段1（批量）：dnsx 可用时一次解析（可靠 CNAME），否则并发 socket。
 
-    real_ip 推迟到 cdncheck 之后，以便用统一 CDN 判定（cdncheck）替代手写规则。
+    返回 [(host, 是否为 IP, dns 资产, 该 host 的 IP 列表)]，顺序与 hosts 一致。
+    real_ip 推迟到 cdncheck 之后，以便用统一 CDN 判定替代手写规则。
     """
-    if _is_ip(host):
-        return host, True, [], [host]
-    dns_assets = dns_lookup(host, timeout=settings.timeout)
-    domain_asset = next((asset for asset in dns_assets if asset.asset_type == "domain"), None)
-    ips = list((domain_asset.metadata or {}).get("a_records", []) if domain_asset else [])
-    return host, False, dns_assets, ips
+    domain_hosts = [host for host in hosts if not _is_ip(host)]
+    dns_by_host = (
+        dns_lookup_batch(domain_hosts, timeout=settings.timeout, workers=settings.probe_workers)
+        if domain_hosts
+        else {}
+    )
+    resolved: list[tuple] = []
+    for host in hosts:
+        if _is_ip(host):
+            resolved.append((host, True, [], [host]))
+            continue
+        dns_assets = dns_by_host.get(host, [])
+        domain_asset = next((asset for asset in dns_assets if asset.asset_type == "domain"), None)
+        ips = list((domain_asset.metadata or {}).get("a_records", []) if domain_asset else [])
+        resolved.append((host, False, dns_assets, ips))
+    return resolved
 
 
 def _build_cdn_index(resolved: list[tuple], settings: Settings) -> dict[str, bool]:
@@ -70,7 +80,7 @@ def _build_cdn_index(resolved: list[tuple], settings: Settings) -> dict[str, boo
     if cdn_map is None:
         return {}
     return {
-        host: any(cdn_map.get(ip, {}).get("cdn") for ip in ips)
+        host: any(cdn_map.get(ip, {}).get("edge") for ip in ips)
         for host, _is_ip, _dns, ips in resolved
         if ips
     }
@@ -88,6 +98,16 @@ def _apply_cdn_to_dns(dns_assets: list[Asset], is_cdn: bool) -> None:
         asset.tags = tags
 
 
+def _ip_dns_carrier(ip: str) -> list[Asset]:
+    """为 IP 资产构造最小 DNS 载体，让 analyze_real_ip 复用而不再对 IP 反查解析。
+
+    IP 直接作为自己的 A 记录候选、无 CNAME，借 precomputed_dns 路径跳过 dns_lookup(ip)，
+    避免 gethostbyname_ex(ip) 触发 PTR 网络反查。该载体只被 analyze_real_ip 内部读取，
+    不进入输出（real_ip 资产由 analyze_real_ip 另行构造）。
+    """
+    return [Asset(asset=ip, asset_type="domain", source="dns", metadata={"a_records": [ip], "cname_records": []})]
+
+
 def _host_results_from_resolved(
     resolved: list[tuple], cdn_index: dict[str, bool], settings: Settings
 ) -> list[tuple[bool, list[Asset], list[Asset]]]:
@@ -96,7 +116,9 @@ def _host_results_from_resolved(
     for host, is_ip, dns_assets, _ips in resolved:
         override = cdn_index.get(host)  # bool；cdncheck 不可用或无 IP 时为 None -> 回退手写规则
         if is_ip:
-            real_ip_assets = analyze_real_ip(host, timeout=settings.timeout, cdn_override=override)
+            real_ip_assets = analyze_real_ip(
+                host, timeout=settings.timeout, precomputed_dns=_ip_dns_carrier(host), cdn_override=override
+            )
         else:
             real_ip_assets = analyze_real_ip(
                 host, timeout=settings.timeout, precomputed_dns=dns_assets, cdn_override=override
@@ -137,9 +159,7 @@ def verify_assets_sync(assets: list[Asset], settings: Settings) -> tuple[list[As
         "alive_probe_assets": 0,
     }
     if hosts:
-        workers = max(1, min(settings.probe_workers, len(hosts)))
-        with ThreadPoolExecutor(max_workers=workers) as executor:
-            resolved = list(executor.map(lambda host: _resolve_host(host, settings), hosts))
+        resolved = _resolve_hosts(hosts, settings)
         cdn_index = _build_cdn_index(resolved, settings)
         host_results = _host_results_from_resolved(resolved, cdn_index, settings)
         _accumulate_host_results(host_results, verification_assets, summary)
@@ -170,9 +190,7 @@ async def verify_assets_async(assets: list[Asset], settings: Settings) -> tuple[
         "alive_probe_assets": 0,
     }
     if hosts:
-        resolved = list(await asyncio.gather(
-            *[asyncio.to_thread(_resolve_host, host, settings) for host in hosts]
-        ))
+        resolved = await asyncio.to_thread(_resolve_hosts, hosts, settings)
         cdn_index = await asyncio.to_thread(_build_cdn_index, resolved, settings)
         host_results = await asyncio.to_thread(_host_results_from_resolved, resolved, cdn_index, settings)
         _accumulate_host_results(host_results, verification_assets, summary)

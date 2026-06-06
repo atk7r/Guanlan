@@ -63,6 +63,31 @@ def clean_text(value: Any) -> str:
     return text.strip()
 
 
+# HTTP 错误页标题：探测/情报源即便返回 200，页面实为错误页（403/404/5xx 网关或服务错误）。
+# 判“已确认可达”时一律视为无意义标题——以探测看到的实际内容为准，避免 200+错误页被误判可达。
+_MEANINGLESS_TITLE_EXACT = {"403 forbidden", "404 not found", "forbidden", "not found", "error"}
+_ERROR_TITLE_SUBSTR = (
+    "bad gateway",
+    "gateway timeout",
+    "gateway time-out",
+    "service unavailable",
+    "service temporarily unavailable",
+    "internal server error",
+)
+
+
+def is_meaningful_title(title: Any) -> bool:
+    """标题是否“有意义”（可作为已确认可达依据）。
+
+    空/过短标题、HTTP 错误页标题（403/404 及 5xx 网关/服务错误等）均判无意义：探测即便
+    返回 200，错误页内容也不能据此判“已确认可达”，以探测看到的实际内容为准。
+    """
+    text = clean_text(title).lower()
+    if len(text) < 2 or text in _MEANINGLESS_TITLE_EXACT:
+        return False
+    return not any(phrase in text for phrase in _ERROR_TITLE_SUBSTR)
+
+
 def clean_value(value: Any) -> Any:
     """递归清洗 dict/list/string，保留数字、布尔值等原始类型。"""
     if isinstance(value, str):

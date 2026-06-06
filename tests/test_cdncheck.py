@@ -10,11 +10,22 @@ class ClassifyCdnTests(unittest.TestCase):
     @patch("osint_ai.collectors.cdncheck.cdncheck_available", return_value=True)
     @patch("osint_ai.collectors.cdncheck.subprocess.run")
     def test_cdn_hit(self, mock_run, _avail):
-        mock_run.return_value = MagicMock(stdout='{"ip":"1.1.1.1","cdn":true,"cdn_name":"cloudflare"}\n')
+        mock_run.return_value = MagicMock(stdout='{"ip":"1.1.1.1","cdn":true,"cdn_name":"google"}\n')
         out = cdncheck.classify_cdn(["1.1.1.1"])
         self.assertIsNotNone(out)
         self.assertTrue(out["1.1.1.1"]["cdn"])
-        self.assertEqual(out["1.1.1.1"]["provider"], "cloudflare")
+        self.assertTrue(out["1.1.1.1"]["edge"])
+        self.assertEqual(out["1.1.1.1"]["provider"], "google")
+
+    @patch("osint_ai.collectors.cdncheck.cdncheck_available", return_value=True)
+    @patch("osint_ai.collectors.cdncheck.subprocess.run")
+    def test_waf_counts_as_edge(self, mock_run, _avail):
+        # cdncheck 把 cloudflare 归 waf（非 cdn）；edge 须聚合 cdn/waf/cloud，否则漏判最常见边缘。
+        mock_run.return_value = MagicMock(stdout='{"ip":"173.245.48.1","waf":true,"waf_name":"cloudflare"}\n')
+        out = cdncheck.classify_cdn(["173.245.48.1"])
+        self.assertFalse(out["173.245.48.1"]["cdn"])
+        self.assertTrue(out["173.245.48.1"]["edge"])
+        self.assertEqual(out["173.245.48.1"]["provider"], "cloudflare")
 
     @patch("osint_ai.collectors.cdncheck.cdncheck_available", return_value=False)
     def test_missing_binary_returns_none(self, _avail):

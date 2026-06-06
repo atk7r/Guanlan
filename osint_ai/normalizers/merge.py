@@ -2,7 +2,8 @@
 
 规则（纯客观合并，不判语义/可达）：
 - 集合字段并集去重；
-- 标量字段相同去重、不同保留（升级为 {值:[源]} 并记入 conflicts）；
+- 标量字段相同去重；不同时被消费值保持单一代表标量（源数最多者优先，平手按 str 稳定
+  排序），完整冲突映射另存 metadata["field_conflicts"][字段]，冲突字段名记入 conflicts；
 - sources 并集；sources_raw 按源归档（每源列表追加）；
 - first_seen 取 min、last_seen 取 max、confidence 取 max。
 """
@@ -67,11 +68,15 @@ def _merge_group(key: str, group: List[Asset]) -> Asset:
 
     metadata: Dict[str, Any] = {"canonical_key": key, "host": (primary.metadata or {}).get("host")}
     conflicts: List[str] = []
+    field_conflicts: Dict[str, Dict[str, List[str]]] = {}
     for field, values in scalar_acc.items():
         if len(values) == 1:
             metadata[field] = next(iter(values))
         else:
-            metadata[field] = {str(val): srcs for val, srcs in values.items()}
+            # 多源冲突：被消费字段保持单一代表标量，避免 {值:[源]} dict 泄漏到下游报告/探活匹配；
+            # 代表取源数最多者，平手按 str(值) 稳定排序，保证确定性（不做语义/可达判断）。
+            metadata[field] = sorted(values, key=lambda val: (-len(values[val]), str(val)))[0]
+            field_conflicts[field] = {str(val): srcs for val, srcs in values.items()}
             conflicts.append(field)
     for field, items in set_acc.items():
         if items:
@@ -79,6 +84,7 @@ def _merge_group(key: str, group: List[Asset]) -> Asset:
     metadata["sources"] = sources
     if conflicts:
         metadata["conflicts"] = sorted(conflicts)
+        metadata["field_conflicts"] = field_conflicts
 
     return Asset(
         asset=primary.asset,

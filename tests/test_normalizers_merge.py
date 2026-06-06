@@ -25,10 +25,13 @@ class MergeTest(unittest.TestCase):
         self.assertEqual(sorted(m["products"]), ["nginx", "shiro"])
         # 标量一致 -> 单值
         self.assertEqual(m["server"], "nginx")
-        # 标量冲突 -> {值:[源]} + conflicts
+        # 标量冲突 -> 被消费字段是单一代表标量（源数最多者：统一认证 = quake+zerozone）
         self.assertIn("title", m["conflicts"])
-        self.assertEqual(set(m["title"].keys()), {"门户", "统一认证"})
-        self.assertEqual(sorted(m["title"]["统一认证"]), ["quake", "zerozone"])
+        self.assertEqual(m["title"], "统一认证")
+        self.assertNotIsInstance(m["title"], dict)
+        # 完整冲突映射另存 field_conflicts，不丢源信息
+        self.assertEqual(set(m["field_conflicts"]["title"].keys()), {"门户", "统一认证"})
+        self.assertEqual(sorted(m["field_conflicts"]["title"]["统一认证"]), ["quake", "zerozone"])
         # 源并集
         self.assertEqual(sorted(m["sources"]), ["fofa", "quake", "zerozone"])
 

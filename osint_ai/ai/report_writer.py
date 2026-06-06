@@ -14,7 +14,7 @@ from osint_ai.ai.ai_output_validation import validate_asset_classification
 from osint_ai.error_log import ErrorRecord
 from osint_ai.normalizers.cluster import cluster_assets
 from osint_ai.schemas import Asset
-from osint_ai.text_utils import clean_text, clean_value
+from osint_ai.text_utils import clean_text, clean_value, is_meaningful_title
 
 
 # 网络层不可达原因码 -> (原因分析, 处置建议)
@@ -694,8 +694,8 @@ def _is_waf(asset: Asset) -> bool:
 
 
 def _meaningful_title(title: str) -> bool:
-    lowered = title.lower()
-    return bool(title) and lowered not in {"403 forbidden", "404 not found", "forbidden", "not found", "error"}
+    # 统一用 text_utils 的判定：空/错误页标题（403/404 及 5xx 网关/服务错误）均不算有意义。
+    return is_meaningful_title(title)
 
 
 def _dedupe_errors(errors: list[ErrorRecord]) -> list[ErrorRecord]:

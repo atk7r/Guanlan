@@ -13,6 +13,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from typing import Callable, Dict, List, TypeVar
 
+from osint_ai.collectors.dnsx import resolve_dns
 from osint_ai.config import Settings
 from osint_ai.schemas import Asset
 
@@ -123,14 +124,12 @@ def is_probable_cdn(cnames: List[str], ips: List[str]) -> bool:
     return any(ip.startswith(CDN_ASN_HINTS) for ip in public_ips)
 
 
-def dns_lookup(target: str, timeout: float | None = None) -> List[Asset]:
-    """执行 DNS 解析并返回 domain/ip 资产。"""
-    target = target.strip().rstrip(".")
-    request_timeout = timeout if timeout is not None else Settings.from_env().timeout
-    started = time.monotonic()
-    ips = _resolve_a(target, timeout=request_timeout)
-    remaining = max(0.0, request_timeout - (time.monotonic() - started))
-    cnames = _resolve_cname(target, timeout=remaining) if remaining > 0.1 else []
+def _assemble_dns_assets(target: str, ips: List[str], cnames: List[str]) -> List[Asset]:
+    """从 A 记录 + CNAME 组装 domain/ip 资产。
+
+    CDN 标记此处先用确定性手写规则 is_probable_cdn；探活前 cdncheck 阶段会按需校正
+    （asset_verification._apply_cdn_to_dns）。供 socket 与 dnsx 两条解析路径共用。
+    """
     cdn = is_probable_cdn(cnames, ips)
     assets: List[Asset] = [
         Asset(
@@ -156,3 +155,46 @@ def dns_lookup(target: str, timeout: float | None = None) -> List[Asset]:
             )
         )
     return assets
+
+
+def dns_lookup(target: str, timeout: float | None = None) -> List[Asset]:
+    """执行单 host DNS 解析（socket）并返回 domain/ip 资产。"""
+    target = target.strip().rstrip(".")
+    request_timeout = timeout if timeout is not None else Settings.from_env().timeout
+    started = time.monotonic()
+    ips = _resolve_a(target, timeout=request_timeout)
+    remaining = max(0.0, request_timeout - (time.monotonic() - started))
+    cnames = _resolve_cname(target, timeout=remaining) if remaining > 0.1 else []
+    return _assemble_dns_assets(target, ips, cnames)
+
+
+def dns_lookup_batch(
+    hosts: List[str], timeout: float | None = None, workers: int = 10
+) -> Dict[str, List[Asset]]:
+    """批量 DNS：dnsx 可用时一次解析（可靠 CNAME），否则并发 socket dns_lookup。
+
+    只处理域名 host（IP 由调用方自理）。返回 {host: dns_assets}。dnsx 缺失/失败时
+    `resolve_dns` 返回 None，自动回退到并发 socket，保持原有性能与输出结构。
+    """
+    host_list = [str(host).strip().rstrip(".") for host in hosts if str(host or "").strip()]
+    if not host_list:
+        return {}
+    request_timeout = timeout if timeout is not None else Settings.from_env().timeout
+
+    dnsx_raw = resolve_dns(host_list, timeout=request_timeout)
+    if dnsx_raw is not None:
+        return {
+            host: _assemble_dns_assets(
+                host,
+                dnsx_raw.get(host.lower(), {}).get("a", []),
+                dnsx_raw.get(host.lower(), {}).get("cname", []),
+            )
+            for host in host_list
+        }
+
+    result: Dict[str, List[Asset]] = {}
+    pool = max(1, min(workers, len(host_list)))
+    with ThreadPoolExecutor(max_workers=pool) as executor:
+        for host, assets in zip(host_list, executor.map(lambda h: dns_lookup(h, timeout=request_timeout), host_list)):
+            result[host] = assets
+    return result

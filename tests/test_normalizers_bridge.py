@@ -116,6 +116,13 @@ class BridgeTest(unittest.TestCase):
         out = normalize_legacy_assets([asset])
         self.assertEqual(out[0].metadata["reachability"], "confirmed")
 
+    def test_reachability_not_confirmed_on_gateway_error_title(self):
+        # 探测返回 200 但页面是网关错误页（标题 502 Bad Gateway）：以探测内容为准，不算已确认可达
+        ap = Asset(asset="https://err.edu", asset_type="url", source="alive_probe", raw={},
+                   metadata={"status_code": 200, "title": "502 Bad Gateway"})
+        out = normalize_legacy_assets([ap])
+        self.assertNotEqual(out[0].metadata["reachability"], "confirmed")
+
     def test_reachability_low_on_404(self):
         ap = Asset(asset="https://b.edu", asset_type="url", source="alive_probe", raw={},
                    metadata={"status_code": 404})

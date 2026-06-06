@@ -38,6 +38,7 @@ def print_environment_summary(summary: dict[str, Any], detected: bool = False) -
     print(f"- httpx_installed：{summary.get('httpx_installed')}")
     print(f"- httpx_cli_available：{summary.get('httpx_cli_available')}")
     print(f"- cdncheck_cli_available：{summary.get('cdncheck_cli_available')}")
+    print(f"- dnsx_cli_available：{summary.get('dnsx_cli_available')}")
     print(f"- output_writable：{summary.get('output_writable')}")
     print(f"- fofa_configured：{summary.get('fofa_configured')}")
     print(f"- quake_configured：{summary.get('quake_configured')}")

@@ -16,6 +16,7 @@
 | 虚拟环境 | 必需 `.venv` | 项目固定用 `.venv\Scripts\python.exe`（Windows） |
 | pdhttpx | 必装核心依赖 | ProjectDiscovery httpx CLI，web 探活依赖它产出状态码、标题、favicon、TLS 与 CDN/WAF 信息 |
 | cdncheck | 可选增强工具 | ProjectDiscovery cdncheck CLI，统一判断 IP 是否属于 CDN/WAF/Cloud；缺失时回退手写规则 |
+| dnsx | 可选增强工具 | ProjectDiscovery dnsx CLI，批量解析 A/CNAME（CNAME 比 socket 可靠）；缺失时回退 socket 解析 |
 
 ---
 
@@ -134,6 +135,49 @@ $env:CDNCHECK_PATH = "$env:USERPROFILE\go\bin\cdncheck.exe"
 ### 缺失影响
 
 **非致命**。未安装时 `cdncheck_cli_available = false`，环境检查只给 warning；采集仍会回退到项目内置的确定性手写 CDN 规则，覆盖面较窄但不影响主流程运行。安装后 DNS / real_ip 阶段的 CDN/WAF/Cloud 判断会自动升级为 cdncheck 口径。
+
+---
+
+## 2.3 DNS 解析工具 dnsx（ProjectDiscovery dnsx）
+
+`dnsx` 是 ProjectDiscovery 的独立 DNS CLI，批量解析 host 的 A / CNAME。标准库 `socket` 的 CNAME（`gethostbyname_ex` 的 aliases）在很多系统上拿不到真正的 CNAME 链，而同源簇 cluster 的「第三方托管」判定依赖可靠 CNAME；dnsx 与 pdhttpx / cdncheck 同家族，给出可靠 CNAME。
+
+### 安装（任选一种）
+
+方式 A — 用 Go 安装（需先装 Go）：
+
+```powershell
+go install github.com/projectdiscovery/dnsx/cmd/dnsx@latest
+# 默认装到 %USERPROFILE%\go\bin\dnsx.exe
+```
+
+方式 B — 下载预编译二进制：
+从 `https://github.com/projectdiscovery/dnsx/releases` 下载对应平台压缩包，解压得到 `dnsx.exe`（Windows）。
+
+### 让项目找到它（任选一种）
+
+项目查找顺序：先读环境变量 `DNSX_PATH`，没有就在 PATH 里找名为 `dnsx` 的可执行文件。
+
+```powershell
+$env:DNSX_PATH = "$env:USERPROFILE\go\bin\dnsx.exe"
+# 永久：setx DNSX_PATH "%USERPROFILE%\go\bin\dnsx.exe"
+```
+
+或把 `dnsx.exe` 所在目录加入 PATH。
+
+### 验证
+
+```powershell
+(Get-Command dnsx).Source
+"example.com" | dnsx -json -a -cname -silent
+.venv\Scripts\python.exe main.py --check-env
+```
+
+`check_env` 返回的 `dnsx_cli_available = true` 表示已就绪。
+
+### 缺失影响
+
+**非致命**。未安装时 `dnsx_cli_available = false`，环境检查只给 warning；DNS 解析回退标准库 socket（A 记录正常，CNAME 可能不全，影响同源簇判定完整度），不影响主流程运行。安装后 verify 阶段对所有 host 一次性批量解析，CNAME 更可靠。
 
 ---
 

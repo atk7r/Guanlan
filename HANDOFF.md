@@ -8,7 +8,7 @@
 - 当前分支：`feat/collect-normalizer-dedup-probe`
 - 远端状态：远端最新提交仍为 `66616eb`；当前工作区有未提交的流程修复、依赖、测试与文档同步改动
 - 最新提交：`66616eb feat: asset_map.html 同源簇拓扑区块 (3b-3)`
-- 当前基线：315 个单元测试通过（2026-06-06 本地验证）；`compileall` 通过
+- 当前基线：323 个单元测试通过（2026-06-06 本地验证）；`compileall` 通过
 - config 状态：`apps/config/config.ini` 当前 `dev = false`（full 模式），未提交；不要为测试改回 dev
 - 文档状态：`CLAUDE.md`、`README.md`、`osint_mcp/README.md`、`API.md`、`agents/strategy_agent/README.md`、本文件已同步
 
@@ -57,23 +57,35 @@ strategy tasks
   -> merge_normalized_assets() 按 canonical_key 合并
   -> [:max_assets] 按唯一 canonical_key 截断
   -> verify_assets_sync/async()
-      -> DNS / real_ip
+      -> dnsx 批量解析 host 的 A/CNAME（缺失回退 socket dns_lookup）
+      -> cdncheck 批量判 CDN（缺失回退手写 is_probable_cdn）
+      -> real_ip 计算候选 IP + 回填 dns 资产 cdn tag
       -> alive_probe 分流：web/http(s) 走 httpx_probe；非 web 端口走 service_probe
-      -> alive_probe 证据回填原资产；CDN bypass 补充真实 IP 线索
-  -> normalize_legacy_assets() 重算最终 reachability
+      -> alive_probe 证据回填原资产（同主机重定向去重）
+         注：cdn_bypass 仍在调用链，但依赖历史 DNS、当前架构下恒空（待办 D 级）
+  -> normalize_legacy_assets() 重算最终 reachability（幂等，保留 WAF/cdn tag）
   -> 写 collect JSON: assets / normalized_assets / asset_clusters / verification_summary
 ```
 
-落点：`agents/collect_agent/full/workflow_full.py`、`agents/collect_agent/dev/workflow_dev.py`、`osint_ai/normalizers/bridge.py`、`agents/collect_agent/asset_verification.py`。验证：`python -m unittest discover -s tests -p "test_*.py"`，311 项通过。
+落点：`agents/collect_agent/full/workflow_full.py`、`agents/collect_agent/dev/workflow_dev.py`、`osint_ai/normalizers/bridge.py`、`agents/collect_agent/asset_verification.py`。验证：`python -m unittest discover -s tests -p "test_*.py"`，323 项通过。
+
+## 最新完成（2026-06-06，dnsx 批量 DNS 替代 socket）
+
+- 新增 `osint_ai/collectors/dnsx.py`：封装 ProjectDiscovery `dnsx` CLI，`DNSX_PATH` 优先；`resolve_dns(hosts)` 批量解析返回 `{host: {a, cname}}`，缺失/失败返回 `None`、空输入 `{}`，调用方据此回退 socket。
+- `dns.py` 重构：抽出 `_assemble_dns_assets`（socket / dnsx 两路共用资产组装）；新增 `dns_lookup_batch(hosts)` —— dnsx 可用时一次批量解析（可靠 CNAME），否则并发 socket `dns_lookup` 回退，保持原性能与输出结构；`dns_lookup`（单 host socket）保留。
+- `asset_verification.py`：`_resolve_host`（逐 host 并发）改为 `_resolve_hosts`（批量调 `dns_lookup_batch`）；verify sync/async 入口改批量；删 unused `ThreadPoolExecutor`。**verify 前段现为两次批量子进程：dnsx 解析 → cdncheck 判 CDN → real_ip**。
+- 价值：socket `gethostbyname_ex` 的 CNAME（aliases）很多系统拿不到真 CNAME 链，影响 `cluster.py` 同源簇「第三方托管」判定；dnsx 给可靠 CNAME。
+- 环境检查：`system_detect` 输出 `dnsx_cli_available`；`runtime_validate` 缺失只 warning（非 fatal，有 socket 兜底）；`env_guard` + collect MCP 脱敏白名单显示该字段。`help.md` 新增 §2.3。新增 `tests/test_dnsx.py`（7 项：解析/缺失返 None/坏 JSON/多行合并/空输入 + `dns_lookup_batch` 的 dnsx 与 socket 回退两路）。
+- 验证：全量 323 项通过、compileall 通过。dnsx 已 `go install`（`C:\Users\CCJ\go\bin\dnsx.exe`，go/bin 本就在用户 PATH，含 pdhttpx），真机核对 `-json` 字段 `host`/`a`/`cname` 与 `_parse_record` 完全匹配；`www.baidu.com` 拿到 CNAME `www.a.shifen.com`；socket 降级路径亦验证。挂账已消除。
 
 ## 最新完成（2026-06-06，CDN 判断统一收尾）
 
 - 新增 `osint_ai/collectors/cdncheck.py`：封装 ProjectDiscovery `cdncheck` CLI，`CDNCHECK_PATH` 优先、默认 `cdncheck`；`classify_cdn()` 批量喂 IP，返回 `{ip: {cdn,waf,cloud,provider}}`；缺失/调用失败返回 `None`，空输入返回 `{}`，调用方据此回退手写 CDN 规则。
 - `asset_verification.py` 已按三段流程接入：并发 DNS 解析 `_resolve_host` → 一次性 `_build_cdn_index` 调 cdncheck → `_host_results_from_resolved` 把 CDN 判定传给 `real_ip` 并回填 DNS 资产 `probable_cdn`/`cdn` tag；IP 资产也会进入 cdncheck（`_resolve_host` 对 IP 返回 `[host]`）。`real_ip.analyze_real_ip(..., cdn_override=...)` 在 override 非空时使用 cdncheck 口径，否则回退 `dns.is_probable_cdn`。
-- 环境检查已收尾：`runtime/system_detect.py` 输出 `cdncheck_cli_available`；`runtime/runtime_validate.py` 在缺失时只给 warning（非 fatal，区别于 pdhttpx）；`runtime/env_guard.py` 与 collect MCP 脱敏白名单都已显示该字段。当前本机未安装 cdncheck，`python main.py --refresh-env --check-env` 显示 `cdncheck_cli_available=False` 且 `validation.status=ok`。
+- 环境检查已收尾：`runtime/system_detect.py` 输出 `cdncheck_cli_available`；`runtime/runtime_validate.py` 在缺失时只给 warning（非 fatal，区别于 pdhttpx）；`runtime/env_guard.py` 与 collect MCP 脱敏白名单都已显示该字段。cdncheck 已 `go install`，三个 PD 工具（pdhttpx/dnsx/cdncheck）齐全，`check_env` 三项均 True、warnings 空。
 - `help.md` 新增 §2.2 cdncheck 安装/配置说明；缺失影响明确为“回退确定性手写规则，非致命”。新增 `tests/test_cdncheck.py` 覆盖命中、缺失返回 None、坏 JSON 跳过、空输入返回 `{}`。
 - 验证：`python -m unittest discover -s tests -p "test_*.py"` 315 项通过；`python -m compileall agents apps osint_ai osint_mcp runtime scripts tests main.py -q` 通过；无 cdncheck 降级路径下，真实样本 `output/collect_agent/full_results/jssvc.edu.cn_2026-06-04_030316.json` 经 `assets_for_report` 分层仍为 confirmed=8 / pending=188 / low=4。
-- 风险记录：本机 PATH 无 `cdncheck`，因此 `echo 1.1.1.1 | cdncheck -json` 未能核对真实字段；当前 `_parse_record` 已防御性支持 `input/ip/host` 与 `cdn_name/waf_name/cloud_name/provider`，但生产安装后仍建议用实际二进制再核对一次字段和“是否输出非命中 IP”的行为。
+- 真机核对（已装 cdncheck，暴露并修复 2 个 bug）：① flag `-json` 应为 `-jsonl`（错则 cdncheck 报错、`classify_cdn` 返回 `{}`，导致所有 IP 误判非 CDN，比降级更糟）；② cdncheck 把 cloudflare 归 `waf` 非 `cdn`，故 `_parse_record` 新增 `edge = cdn or waf or cloud`，`asset_verification._build_cdn_index` 改用 `edge`，否则漏判最常见边缘。真机验证 cloudflare(waf)/google(cdn) 均 `edge=True`；新增 `tests/test_cdncheck.py::test_waf_counts_as_edge`。
 
 ## 最新完成（2026-06-06，探活流程优化删减）
 

@@ -23,6 +23,10 @@ def validate_environment(summary: dict[str, Any]) -> dict[str, Any]:
         warnings.append(
             "cdncheck 未安装，CDN 判断回退确定性手写规则（覆盖面较窄）；建议安装 ProjectDiscovery cdncheck 并配置 CDNCHECK_PATH 或加入 PATH"
         )
+    if not bool(summary.get("dnsx_cli_available")):
+        warnings.append(
+            "dnsx 未安装，DNS 解析回退 socket（CNAME 可能不全，影响同源簇判定）；建议安装 ProjectDiscovery dnsx 并配置 DNSX_PATH 或加入 PATH"
+        )
     if not bool(summary.get("output_writable")):
         fatal_errors.append("output/ 目录不可写")
     if not bool(summary.get("venv")):

@@ -16,6 +16,7 @@ from osint_ai.normalizers.merge import merge_normalized_assets
 from osint_ai.normalizers.quake import normalize_quake
 from osint_ai.normalizers.zerozone import normalize_zerozone
 from osint_ai.schemas import Asset
+from osint_ai.text_utils import is_meaningful_title
 
 
 # 平台原始 record -> per-platform normalizer（全字段保存）
@@ -85,9 +86,6 @@ def _platform_records(asset: Asset) -> List[tuple]:
     return out
 
 
-_MEANINGLESS_TITLES = {"403 forbidden", "404 not found", "error", "forbidden", "not found", ""}
-
-
 def _legacy_sources(asset: Asset) -> set:
     srcs = {asset.source}
     for source in (asset.metadata or {}).get("sources") or []:
@@ -99,11 +97,6 @@ def _legacy_sources(asset: Asset) -> set:
     return srcs
 
 
-def _meaningful(title: Any) -> bool:
-    text = str(title or "").strip().lower()
-    return len(text) >= 2 and text not in _MEANINGLESS_TITLES
-
-
 def _reachability(status: Any, title: Any, tags: List[str], has_alive_probe: bool, tls_error: Any) -> str:
     """与 report._asset_layer 同源的可达性三层（确定性）。"""
     try:
@@ -111,7 +104,7 @@ def _reachability(status: Any, title: Any, tags: List[str], has_alive_probe: boo
     except (TypeError, ValueError):
         code = None
     tagstr = " ".join(tags or [])
-    if has_alive_probe and code in (200, 302, 401) and _meaningful(title):
+    if has_alive_probe and code in (200, 302, 401) and is_meaningful_title(title):
         return "confirmed"
     if code == 404 or (code == 403 and "WAF" not in tagstr) or tls_error == "san_mismatch" or "噪音资产" in (tags or []):
         return "low"

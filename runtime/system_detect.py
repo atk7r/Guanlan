@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from osint_ai.collectors.cdncheck import cdncheck_available
+from osint_ai.collectors.dnsx import dnsx_available
 from osint_ai.collectors.hunter import is_hunter_configured
 from runtime.config import OUTPUT_DIR
 from runtime.runtime_validate import validate_environment
@@ -31,6 +32,7 @@ def detect_environment() -> dict[str, Any]:
         "httpx_installed": importlib.util.find_spec("httpx") is not None,
         "httpx_cli_available": _httpx_cli_available(),
         "cdncheck_cli_available": cdncheck_available(),
+        "dnsx_cli_available": dnsx_available(),
         "output_writable": _path_writable(OUTPUT_DIR),
         "fofa_configured": bool(os.getenv("FOFA_EMAIL") and os.getenv("FOFA_KEY")),
         "quake_configured": bool(os.getenv("QUAKE_TOKEN")),

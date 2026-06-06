@@ -21,7 +21,7 @@ collect_server(MCP)
   -> collectors(fofa/quake/zerozone/hunter)
   -> normalizers(per-platform -> 统一 Asset)
   -> merge(canonical_key 去重) + max_assets 按唯一资产截断
-  -> verification(DNS / real_ip / alive_probe: httpx_probe 或 service_probe 分流)
+  -> verification(dnsx/socket DNS -> cdncheck 判 CDN -> real_ip -> alive_probe: httpx_probe 或 service_probe 分流)
   -> semantic_cleaner(TLS/WAF/多源可信度评分) + reachability 重算
   -> report_writer(可信度分层报告 + 可选 AI 资产语义分类 / Mermaid 架构图)
 ```
