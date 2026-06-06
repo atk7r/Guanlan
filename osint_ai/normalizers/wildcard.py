@@ -366,9 +366,41 @@ def collapse_wildcards(
             representatives.append(_make_representative(zone, cluster["count"], cluster.get("catchall_status")))
             existing_hosts.add(zone)
 
+    _strip_collapsed_domains_from_resolved(kept, merged_clusters)
+
     if collapsed_ids:
         logger.info("泛解析塌缩:%d 个噪音子域收敛为 %d 个簇", len(collapsed_ids), len(clusters))
     return kept + representatives, merged_clusters
+
+
+def _strip_collapsed_domains_from_resolved(assets: List[Asset], clusters: List[dict]) -> None:
+    """Remove collapsed wildcard members from surviving IP resolved_domains."""
+    collapsed_domains = {
+        str(member).strip().lower().rstrip(".")
+        for cluster in clusters
+        for member in (cluster.get("members") or [])
+        if member
+    }
+    if not collapsed_domains:
+        return
+    for asset in assets:
+        if asset.asset_type != "ip":
+            continue
+        current = (asset.metadata or {}).get("resolved_domains")
+        if not current:
+            continue
+        remaining = [
+            domain
+            for domain in current
+            if str(domain).strip().lower().rstrip(".") not in collapsed_domains
+        ]
+        if remaining == current:
+            continue
+        asset.metadata = dict(asset.metadata or {})
+        if remaining:
+            asset.metadata["resolved_domains"] = remaining
+        else:
+            asset.metadata.pop("resolved_domains", None)
 
 
 def _pre_only_result(assets: List[Asset], pre_pruned: Optional[List[dict]]) -> Tuple[List[Asset], List[dict]]:

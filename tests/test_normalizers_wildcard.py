@@ -127,6 +127,22 @@ class WildcardCollapseTests(unittest.TestCase):
         self.assertIn("泛解析", rep.tags)
         self.assertEqual(rep.metadata["wildcard_members_count"], 10)
 
+    def test_collapse_strips_collapsed_domains_from_resolved(self):
+        ip = Asset(
+            asset="9.9.9.9",
+            asset_type="ip",
+            source="dns",
+            raw={},
+            metadata={"resolved_domains": ["_.pass.lygtc.edu.cn", REAL_CAS]},
+        )
+
+        out, clusters = collapse_wildcards([*_scene(), ip], TARGET, min_members=8, resolve_fn=_wild_resolver)
+
+        kept_ip = next(asset for asset in out if asset.asset == "9.9.9.9")
+        self.assertNotIn("_.pass.lygtc.edu.cn", kept_ip.metadata["resolved_domains"])
+        self.assertIn(REAL_CAS, kept_ip.metadata["resolved_domains"])
+        self.assertTrue(any("_.pass.lygtc.edu.cn" in cluster["members"] for cluster in clusters))
+
     def test_passive_collapse_by_ratio(self):
         # 无 resolve_fn，按噪音占比(10/12≈0.83 ≥ 0.8)被动判通配
         out, clusters = collapse_wildcards(_scene(), TARGET, min_members=8, resolve_fn=None)

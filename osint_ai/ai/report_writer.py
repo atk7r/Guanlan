@@ -113,13 +113,14 @@ def write_markdown_report(
     ]
 
     lines.extend(_source_summary(items))
-    lines.extend(_asset_table("## 3. 已确认可达资产", layers["confirmed"]))
+    lines.extend(_asset_table("## 3. 已确认可达资产", layers["confirmed"], show_linkage=True))
     lines.extend(
         _asset_table(
             "## 4. 待验证资产",
             layers["pending"],
             category_lookup=(category_lookup if classification_payload else None),
             reachability_reason=True,
+            show_linkage=True,
         )
     )
     lines.extend(_asset_table("## 5. 低质量资产", layers["low"], reachability_reason=True))
@@ -240,9 +241,13 @@ def _asset_table(
     *,
     category_lookup: dict[str, str] | None = None,
     reachability_reason: bool = False,
+    show_linkage: bool = False,
 ) -> list[str]:
     headers = ["资产", "状态码", "标题", "来源", "tls_status", "标签"]
     aligns = ["---", "---:", "---", "---", "---", "---"]
+    if show_linkage:
+        headers.append("关联")
+        aligns.append("---")
     if category_lookup is not None:
         headers.append("业务类目")
         aligns.append("---")
@@ -262,6 +267,8 @@ def _asset_table(
             _escape(_tls_status(item)),
             _escape(", ".join(item.tags)),
         ]
+        if show_linkage:
+            row.append(_escape(_linkage_note(item)))
         if category_lookup is not None:
             row.append(_escape(category_lookup.get(item.asset) or "未分类"))
         if reachability_reason:
@@ -296,23 +303,39 @@ def _high_value_section(items: list[Asset], high_value_lookup: dict[str, bool] |
         "",
         "本章节只列“已确认可达”资产。",
         "",
-        "| 资产 | 状态码 | 标题 | 来源 | tls_status |",
-        "|---|---:|---|---|---|",
+        "| 资产 | 状态码 | 标题 | 来源 | tls_status | 关联 |",
+        "|---|---:|---|---|---|---|",
     ]
     for item in high_value:
         lines.append(
-            "| {asset} | {status} | {title} | {source} | {tls_status} |".format(
+            "| {asset} | {status} | {title} | {source} | {tls_status} | {linkage} |".format(
                 asset=_escape(item.asset),
                 status=_status(item) or "",
                 title=_escape(clean_text((item.metadata or {}).get("title"))),
                 source=_escape(item.source),
                 tls_status=_escape(_tls_status(item)),
+                linkage=_escape(_linkage_note(item)),
             )
         )
     if not high_value:
-        lines.append("| 无 |  |  |  |  |")
+        lines.append("| 无 |  |  |  |  |  |")
     lines.append("")
     return lines
+
+
+def _linkage_note(asset: Asset, max_items: int = 5) -> str:
+    """域名→真实IP / IP→归属域名 的紧凑展示串。"""
+    meta = asset.metadata or {}
+    parts: list[str] = []
+    ips = [str(item) for item in (meta.get("real_ips") or [])]
+    domains = [str(item) for item in (meta.get("resolved_domains") or [])]
+    if ips:
+        shown = ", ".join(ips[:max_items]) + (" …" if len(ips) > max_items else "")
+        parts.append(f"真实IP: {shown}")
+    if domains:
+        shown = ", ".join(domains[:max_items]) + (" …" if len(domains) > max_items else "")
+        parts.append(f"归属: {shown}")
+    return " ; ".join(parts)
 
 
 def _reachability_analysis(asset: Asset) -> tuple[str, str] | None:

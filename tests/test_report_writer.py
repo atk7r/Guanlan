@@ -68,6 +68,30 @@ class AssetLayerTests(unittest.TestCase):
 
 
 class HelperTests(unittest.TestCase):
+    def test_linkage_note_formats_domain_and_ip_refs(self) -> None:
+        domain = _asset(metadata={"real_ips": ["1.1.1.1", "2.2.2.2"]})
+        ip = _asset(asset="1.1.1.1", asset_type="ip", metadata={"resolved_domains": ["sso.x.edu.cn"]})
+        both = _asset(metadata={"real_ips": ["1.1.1.1"], "resolved_domains": ["sso.x.edu.cn"]})
+
+        self.assertEqual(rw._linkage_note(domain), "真实IP: 1.1.1.1, 2.2.2.2")
+        self.assertEqual(rw._linkage_note(ip), "归属: sso.x.edu.cn")
+        self.assertEqual(rw._linkage_note(both), "真实IP: 1.1.1.1 ; 归属: sso.x.edu.cn")
+        self.assertEqual(rw._linkage_note(_asset()), "")
+
+    def test_asset_table_can_show_linkage_column(self) -> None:
+        asset = _asset(asset="https://sso.x.edu.cn", metadata={"real_ips": ["1.1.1.1"]})
+        lines = rw._asset_table("## table", [asset], show_linkage=True)
+
+        self.assertIn("| 资产 | 状态码 | 标题 | 来源 | tls_status | 标签 | 关联 |", lines)
+        self.assertTrue(any("真实IP: 1.1.1.1" in line for line in lines))
+
+    def test_high_value_section_includes_linkage(self) -> None:
+        asset = _asset(asset="https://sso.x.edu.cn", metadata={"real_ips": ["1.1.1.1"]})
+        lines = rw._high_value_section([asset], {"sso.x.edu.cn": True})
+
+        self.assertIn("| 资产 | 状态码 | 标题 | 来源 | tls_status | 关联 |", lines)
+        self.assertTrue(any("真实IP: 1.1.1.1" in line for line in lines))
+
     def test_meaningful_title_rejects_error_pages(self) -> None:
         self.assertFalse(rw._meaningful_title("403 Forbidden"))
         self.assertFalse(rw._meaningful_title(""))

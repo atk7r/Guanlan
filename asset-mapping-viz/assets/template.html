@@ -162,6 +162,12 @@
       color: #64748b;
       font-size: 12px;
     }
+    .asset-linkage {
+      margin-top: 2px;
+      color: #475569;
+      font-size: 12px;
+      overflow-wrap: anywhere;
+    }
     .asset-ok { border-color: #22c55e; background: #f0fdf4; }
     .asset-high { border-color: #f59e0b; background: #fffbeb; }
     .asset-risk { border-color: #ef4444; background: #fff1f2; }
@@ -402,6 +408,13 @@
       return node;
     }
 
+    function linkageLines(asset) {
+      const lines = [];
+      if (asset.realIps && asset.realIps.length) lines.push(`真实IP: ${asset.realIps.join(", ")}`);
+      if (asset.resolvedDomains && asset.resolvedDomains.length) lines.push(`归属: ${asset.resolvedDomains.join(", ")}`);
+      return lines;
+    }
+
     function makeAssetItem(asset) {
       const meta = statusMeta[asset.status] || statusMeta.noise;
       const item = el("div", `asset-item ${meta.className}`);
@@ -409,6 +422,7 @@
       const body = el("div", "asset-body");
       body.appendChild(el("div", "asset-value", asset.value || ""));
       body.appendChild(el("div", "asset-desc", asset.desc || "未标注"));
+      linkageLines(asset).forEach((line) => body.appendChild(el("div", "asset-linkage", line)));
       item.appendChild(body);
       return item;
     }
@@ -523,7 +537,8 @@
         group.assets.forEach((asset) => {
           const row = el("div", "high-entry");
           row.appendChild(el("span", "status-icon", "⭐"));
-          row.appendChild(el("span", "asset-value", `${asset.value}（${asset.kind}）`));
+          const realIp = asset.realIps && asset.realIps.length ? ` 真实IP: ${asset.realIps.join(", ")}` : "";
+          row.appendChild(el("span", "asset-value", `${asset.value}（${asset.kind}）${realIp}`));
           highList.appendChild(row);
         });
       });

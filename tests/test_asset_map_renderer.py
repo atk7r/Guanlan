@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from agents.report_agent import report_writer
-from agents.report_agent.asset_map_renderer import render_asset_map_html
+from agents.report_agent.asset_map_renderer import _map_asset, render_asset_map_html
 from osint_ai.schemas import Asset
 
 
@@ -43,8 +43,33 @@ def _classification() -> dict:
 
 
 class AssetMapRendererTests(unittest.TestCase):
+    def test_map_asset_carries_domain_ip_linkage(self) -> None:
+        asset = Asset(
+            asset="https://auth.x.edu.cn",
+            asset_type="url",
+            source="fofa",
+            metadata={
+                "real_ips": ["1.1.1.1", "2.2.2.2", "3.3.3.3", "4.4.4.4", "5.5.5.5", "6.6.6.6"],
+                "resolved_domains": ["auth.x.edu.cn"],
+            },
+        )
+
+        node = _map_asset(
+            {"asset": "https://auth.x.edu.cn", "category_id": "auth", "ownership": "core", "is_high_value": True},
+            "auth",
+            {"https://auth.x.edu.cn": asset},
+            {"https://auth.x.edu.cn": "confirmed"},
+        )
+        synthetic = _map_asset({"asset": "https://side.example.net"}, "third party", {}, {})
+
+        self.assertEqual(node["realIps"], ["1.1.1.1", "2.2.2.2", "3.3.3.3", "4.4.4.4", "5.5.5.5"])
+        self.assertEqual(node["resolvedDomains"], ["auth.x.edu.cn"])
+        self.assertEqual(synthetic["realIps"], [])
+        self.assertEqual(synthetic["resolvedDomains"], [])
+
     def test_render_asset_map_html_is_single_file_with_data(self) -> None:
         payload = {"target": "x.edu.cn", "assets": [_asset("https://www.x.edu.cn"), _asset("https://auth.x.edu.cn", "统一认证")]}
+        payload["assets"][1]["metadata"]["real_ips"] = ["1.1.1.1"]
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "asset_map.html"
             render_asset_map_html(payload, path, classification=_classification())
@@ -70,6 +95,9 @@ class AssetMapRendererTests(unittest.TestCase):
         self.assertIn("本校/本单位资产", text)
         self.assertIn('"desc": "SSO"', text)
         self.assertIn("https://auth.x.edu.cn", text)
+        self.assertIn('"realIps": [', text)
+        self.assertIn("真实IP", text)
+        self.assertIn("1.1.1.1", text)
 
     def test_generate_report_returns_asset_map_path(self) -> None:
         payload = {
