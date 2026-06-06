@@ -1,6 +1,6 @@
 """零零信安 0.zone data[] 记录 -> 统一 Asset。
 
-按 API.md 的 0.zone 派生映射抽取。注意两个坑：
+按 docs/API.md 的 0.zone 派生映射抽取。注意两个坑：
 - server_name 是协议(https)不是中间件 -> server 从 banner 的 Server 头解析；
 - company 常空 -> 归属优先 ssl_info.subject_org + beian。
 产品过滤 "unknown"/空；证书 SAN 从 ssl_info.detail 解析。

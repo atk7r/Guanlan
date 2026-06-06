@@ -36,10 +36,10 @@
 
 **T1–T6 数据层：合规范 + 去重**
 - `osint_ai/normalizers/base.py` — 抽 host / 归一 80·443 端口 / 算 canonical_key / products 归一 / 大文本截断 / 组装统一 Asset（派生层进 metadata、原始全字段进 `raw.sources_raw[source][]`）
-- `quake.py` / `fofa.py` / `hunter.py` / `zerozone.py` — 四平台 per-platform normalizer（按 `API.md` 派生映射）
+- `quake.py` / `fofa.py` / `hunter.py` / `zerozone.py` — 四平台 per-platform normalizer（按 `docs/API.md` 派生映射）
 - `merge.py` — 按 canonical_key 合并：集合并集、标量「相同去重/不同保留(+conflicts)」、sources 并集
 - `bridge.py` — 影子接入：dispatch 后资产经 normalizer + merge 产出 `normalized_assets` + 探活回填 `reachability` 进 collect JSON；report 入口 `assets_for_report(payload)` 实时重算规范化
-- `API.md` — 四平台真实 payload 字段树 + 30 字段统一派生契约 + 去重键/字段合并规则
+- `docs/API.md` — 四平台真实 payload 字段树 + 30 字段统一派生契约 + 去重键/字段合并规则
 - 4 个 collector 解析时存截断后的 `source_record`（`truncate_record` 防 JSON 爆炸）
 - 测试：`test_normalizers_{base,quake,fofa,hunter,zerozone,merge,bridge}.py`（~45 项）
 
@@ -91,7 +91,7 @@ full 与 dev 共用 `run_collect_pipeline(mode)`（仅输出目录/`mode`/路径
 - `dns.py` 重构：抽出 `_assemble_dns_assets`（socket / dnsx 两路共用资产组装）；新增 `dns_lookup_batch(hosts)` —— dnsx 可用时一次批量解析（可靠 CNAME），否则并发 socket `dns_lookup` 回退，保持原性能与输出结构；`dns_lookup`（单 host socket）保留。
 - `asset_verification.py`：`_resolve_host`（逐 host 并发）改为 `_resolve_hosts`（批量调 `dns_lookup_batch`）；verify sync/async 入口改批量；删 unused `ThreadPoolExecutor`。**verify 前段现为两次批量子进程：dnsx 解析 → cdncheck 判 CDN → real_ip**。
 - 价值：socket `gethostbyname_ex` 的 CNAME（aliases）很多系统拿不到真 CNAME 链，影响 `cluster.py` 同源簇「第三方托管」判定；dnsx 给可靠 CNAME。
-- 环境检查：`system_detect` 输出 `dnsx_cli_available`；`runtime_validate` 缺失只 warning（非 fatal，有 socket 兜底）；`env_guard` + collect MCP 脱敏白名单显示该字段。`help.md` 新增 §2.3。新增 `tests/test_dnsx.py`（7 项：解析/缺失返 None/坏 JSON/多行合并/空输入 + `dns_lookup_batch` 的 dnsx 与 socket 回退两路）。
+- 环境检查：`system_detect` 输出 `dnsx_cli_available`；`runtime_validate` 缺失只 warning（非 fatal，有 socket 兜底）；`env_guard` + collect MCP 脱敏白名单显示该字段。`docs/help.md` 新增 §2.3。新增 `tests/test_dnsx.py`（7 项：解析/缺失返 None/坏 JSON/多行合并/空输入 + `dns_lookup_batch` 的 dnsx 与 socket 回退两路）。
 - 验证：全量 323 项通过、compileall 通过。dnsx 已 `go install`（`C:\Users\CCJ\go\bin\dnsx.exe`，go/bin 本就在用户 PATH，含 pdhttpx），真机核对 `-json` 字段 `host`/`a`/`cname` 与 `_parse_record` 完全匹配；`www.baidu.com` 拿到 CNAME `www.a.shifen.com`；socket 降级路径亦验证。挂账已消除。
 
 ## 最新完成（2026-06-06，CDN 判断统一收尾）
@@ -99,7 +99,7 @@ full 与 dev 共用 `run_collect_pipeline(mode)`（仅输出目录/`mode`/路径
 - 新增 `osint_ai/collectors/cdncheck.py`：封装 ProjectDiscovery `cdncheck` CLI，`CDNCHECK_PATH` 优先、默认 `cdncheck`；`classify_cdn()` 批量喂 IP，返回 `{ip: {cdn,waf,cloud,provider}}`；缺失/调用失败返回 `None`，空输入返回 `{}`，调用方据此回退手写 CDN 规则。
 - `asset_verification.py` 已按三段流程接入：并发 DNS 解析 `_resolve_host` → 一次性 `_build_cdn_index` 调 cdncheck → `_host_results_from_resolved` 把 CDN 判定传给 `real_ip` 并回填 DNS 资产 `probable_cdn`/`cdn` tag；IP 资产也会进入 cdncheck（`_resolve_host` 对 IP 返回 `[host]`）。`real_ip.analyze_real_ip(..., cdn_override=...)` 在 override 非空时使用 cdncheck 口径，否则回退 `dns.is_probable_cdn`。
 - 环境检查已收尾：`runtime/system_detect.py` 输出 `cdncheck_cli_available`；`runtime/runtime_validate.py` 在缺失时只给 warning（非 fatal，区别于 pdhttpx）；`runtime/env_guard.py` 与 collect MCP 脱敏白名单都已显示该字段。cdncheck 已 `go install`，三个 PD 工具（pdhttpx/dnsx/cdncheck）齐全，`check_env` 三项均 True、warnings 空。
-- `help.md` 新增 §2.2 cdncheck 安装/配置说明；缺失影响明确为“回退确定性手写规则，非致命”。新增 `tests/test_cdncheck.py` 覆盖命中、缺失返回 None、坏 JSON 跳过、空输入返回 `{}`。
+- `docs/help.md` 新增 §2.2 cdncheck 安装/配置说明；缺失影响明确为“回退确定性手写规则，非致命”。新增 `tests/test_cdncheck.py` 覆盖命中、缺失返回 None、坏 JSON 跳过、空输入返回 `{}`。
 - 验证：`python -m unittest discover -s tests -p "test_*.py"` 315 项通过；`python -m compileall agents apps osint_ai osint_mcp runtime scripts tests main.py -q` 通过；无 cdncheck 降级路径下，真实样本 `output/collect_agent/full_results/jssvc.edu.cn_2026-06-04_030316.json` 经 `assets_for_report` 分层仍为 confirmed=8 / pending=188 / low=4。
 - 真机核对（已装 cdncheck，暴露并修复 2 个 bug）：① flag `-json` 应为 `-jsonl`（错则 cdncheck 报错、`classify_cdn` 返回 `{}`，导致所有 IP 误判非 CDN，比降级更糟）；② cdncheck 把 cloudflare 归 `waf` 非 `cdn`，故 `_parse_record` 新增 `edge = cdn or waf or cloud`，`asset_verification._build_cdn_index` 改用 `edge`，否则漏判最常见边缘。真机验证 cloudflare(waf)/google(cdn) 均 `edge=True`；新增 `tests/test_cdncheck.py::test_waf_counts_as_edge`。
 
@@ -110,9 +110,9 @@ full 与 dev 共用 `run_collect_pipeline(mode)`（仅输出目录/`mode`/路径
 - **dispatcher 死分支清理**：`dns`/`real_ip` collector 分支走不到(策略不产、`query_tasks_only` 不放行)，已删；`dns_lookup`/`analyze_real_ip` 仍由 verify 阶段直接调用，函数本身保留。
 - **real_ip 瘦身**：verify 唯一活跃调用已传 `include_live_cert=False`/`include_mx=False`，证书 SAN 在探活阶段 pdhttpx `-tls-grab` 已拿。删 `_cert_san_names`/`_mx_records` 及证书/MX 参数与逻辑。**保留** `historical` 逻辑(与 cdn_bypass 绑定，见待办 D 级)。
 - **性能/一致性**：`_proc_timeout` 下限按目标数缩放(单目标 120→65s)；web 端口常量收敛为 `service_probe.WEB_PORTS`/`HTTPS_PORTS`；`_mark_attempted` 删死参数 `probe_targets`；`classify_tls_error`→`_classify_tls_error`(降 private)。
-- **pdhttpx 转必装**：`runtime_validate` 把 `httpx_cli_available=false` 升为 fatal；`help.md` 标 pdhttpx 为必装核心依赖。
+- **pdhttpx 转必装**：`runtime_validate` 把 `httpx_cli_available=false` 升为 fatal；`docs/help.md` 标 pdhttpx 为必装核心依赖。
 - 全量 311 测试通过、compileall 通过；report reachability 分层不变(实测 nuist confirmed/pending/low 不变)。
-- 方案文档：`docs/plan-probe-cleanup.md`(第一批)、`docs/plan-probe-cleanup-phase2.md`(第二批 + 架构发现)；环境配置 `help.md`。
+- 已完成方案文档详见 git 历史；环境配置见 `docs/help.md`。
 
 ## 最新完成（2026-06-06，归一幂等治本修复）
 
@@ -125,7 +125,7 @@ full 与 dev 共用 `run_collect_pipeline(mode)`（仅输出目录/`mode`/路径
 ## 最新完成（2026-06-05，nuist full 阻塞修复）
 
 - 修复 `osint_ai/normalizers/merge.py`：标量冲突桶现在跳过 `list` / `dict` 等不可哈希值，避免 `bucket.setdefault(value, [])` 在 full workflow 合并阶段崩溃；新增 `tests/test_normalizers_merge.py::test_unhashable_scalar_values_are_skipped`。
-- 修复 `osint_ai/collectors/zerozone.py`：`_parse_zerozone_results()` 接受 `code` 为 `200` / `"200"` 的成功响应；新增 `tests/test_zerozone_collector.py::test_parse_code_200_response`。注意：当前进程、Windows User、Machine 环境均未配置 `ZEROZONE_KEY_ID`，本次无法打真实 0.zone API 验证原始 JSON，只能基于 `API.md` 官方示例兼容修复。
+- 修复 `osint_ai/collectors/zerozone.py`：`_parse_zerozone_results()` 接受 `code` 为 `200` / `"200"` 的成功响应；新增 `tests/test_zerozone_collector.py::test_parse_code_200_response`。注意：当前进程、Windows User、Machine 环境均未配置 `ZEROZONE_KEY_ID`，本次无法打真实 0.zone API 验证原始 JSON，只能基于 `docs/API.md` 官方示例兼容修复。
 - 修复 Hunter SOCKS 代理依赖：`.venv` 已安装 `socksio==1.0.0`，`requirements.txt` 显式增加 `socksio>=1.0.0`；已验证 `httpx.Client(proxy="socks5://...")` 不再在构造阶段抛 `ImportError`。
 - 修复 report 实时重算可达性兼容：`osint_ai/normalizers/bridge.py::_legacy_sources()` 现在识别规范化资产的 `metadata.sources`，避免 `assets_for_report()` 二次归一化时丢失 `alive_probe` 来源导致 report 显示 0 confirmed；新增 `tests/test_normalizers_bridge.py::test_reachability_confirmed_from_metadata_sources`。
 - 验证命令：`.venv\Scripts\python.exe -m unittest discover -s tests -p "test_*.py"`（307 项 OK）；`.venv\Scripts\python.exe -m compileall agents apps osint_ai osint_mcp runtime scripts tests main.py -q`（OK）。
@@ -255,6 +255,6 @@ python -c "from agents.strategy_agent.strategy_generator import generate_tasks; 
 - 已完成（2026-06-07）：泛解析探活前剪枝 + 探活后塌缩、域名↔IP 双向引用(B1)、IP 归属兜底修正(B2)、AI 分类输入补 `resolved_domains`/`real_ips`、`dev=full` 管线统一。
 - 🟢 可选优化（未做，纯性能、与功能正交）：探测层提速 —— A 轴(DNS/cdncheck/real_ip)∥B 轴(探活)并发；`service_probe` 串行改线程池；`cdn_bypass` 每域名子进程并发；裸域名 https+http 双探交 pdhttpx 自判。
 - 可选：灰度开启 education 分类的 `semantic_dedup=true` 并实跑评估。
-- 🟡 **待决策（探活 D 级）**：`cdn_bypass` 在当前架构下恒空——候选 IP 来自 real_ip 的 `historical_ips`，但采集链路从不喂历史 DNS，故 `_candidate_ips` 恒空、`cdn_bypass` 永远返回 `[]`。路线 X（删 `cdn_bypass` + real_ip 历史逻辑 + `httpx_probe_hostbound`）或路线 Y（接历史 DNS 源激活），待定。详见 `docs/plan-probe-cleanup-phase2.md` D 级。
+- 🟡 **待决策（探活 D 级）**：`cdn_bypass` 在当前架构下恒空——候选 IP 来自 real_ip 的 `historical_ips`，但采集链路从不喂历史 DNS，故 `_candidate_ips` 恒空、`cdn_bypass` 永远返回 `[]`。路线 X（删 `cdn_bypass` + real_ip 历史逻辑 + `httpx_probe_hostbound`）或路线 Y（接历史 DNS 源激活），待定；已完成方案文档详见 git 历史。
 - 🟡 **待确认**：有 `ZEROZONE_KEY_ID` 的运行环境中再打一次真实 0.zone API，确认成功响应原始 `code` 字段；本次环境无 key，代码已兼容 `200` / `"200"`。
-- 🟡 **待修正**：ZeroZone 查询语法 `_zerozone_field` 中 `domain` 键缺字段前缀、`title`/`service` 操作符与 API 文档不一致，详见 `API.md` 0.zone 节「代码对照」表。
+- 🟡 **待修正**：ZeroZone 查询语法 `_zerozone_field` 中 `domain` 键缺字段前缀、`title`/`service` 操作符与 API 文档不一致，详见 `docs/API.md` 0.zone 节「代码对照」表。

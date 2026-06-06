@@ -1,7 +1,7 @@
 """奇安信鹰图 hunter arr[] 记录 -> 统一 Asset。
 
-按 API.md 的 hunter 派生映射抽取。注意 server 取 header_server；证书 SAN 从
-ssl_certificate 文本解析；归属取 company/number（备案陷阱见 API.md：反代子域归属
+按 docs/API.md 的 hunter 派生映射抽取。注意 server 取 header_server；证书 SAN 从
+ssl_certificate 文本解析；归属取 company/number（备案陷阱见 docs/API.md：反代子域归属
 不可靠，最终内外判定由后续 WebVPN 折叠按反解域名定）。
 """
 

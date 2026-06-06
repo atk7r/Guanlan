@@ -1,6 +1,6 @@
 """Quake service 记录 -> 统一 Asset。
 
-按 API.md 的 Quake 派生映射抽取派生字段，原始记录整体存 sources_raw。
+按 docs/API.md 的 Quake 派生映射抽取派生字段，原始记录整体存 sources_raw。
 产品识别取 components（service.http.server 常空）；CDN/托管线索取 dns.cname/is_wildcard
 + location.scene_cn + hostname；归属取 icp.main_licence.unit。
 """
