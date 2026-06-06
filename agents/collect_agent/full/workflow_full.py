@@ -33,9 +33,9 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 
 def run_collect_pipeline(args: argparse.Namespace, environment_summary: dict[str, Any], *, mode: str) -> dict[str, Any]:
+    """执行采集 workflow（full/dev 共用同一管线），返回 collect_result/dev_result payload。"""
     if mode not in {"full", "dev"}:
         raise ValueError("mode must be full or dev")
-    """执行正式采集 workflow，返回 collect_result payload。"""
     started_at = _utc_now()
     target = _normalize_target(args.target)
     timestamp = _make_timestamp()
@@ -90,7 +90,7 @@ def run_collect_pipeline(args: argparse.Namespace, environment_summary: dict[str
 
 
 def run_full_workflow(args: argparse.Namespace, environment_summary: dict[str, Any]) -> dict[str, Any]:
-    """鎵ц姝ｅ紡閲囬泦 workflow锛岃繑鍥?collect_result payload銆?"""
+    """执行正式采集 workflow，返回 collect_result payload。"""
     return run_collect_pipeline(args, environment_summary, mode="full")
 
 
