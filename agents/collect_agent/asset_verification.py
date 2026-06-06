@@ -19,6 +19,7 @@ from osint_ai.collectors.real_ip import analyze_real_ip
 from osint_ai.collectors.service_probe import HTTPS_PORTS, is_web_port, service_probe_targets
 from osint_ai.config import Settings
 from osint_ai.schemas import Asset
+from osint_ai.text_utils import is_meaningful_title
 
 
 VERIFY_COLLECTORS = {"dns", "real_ip", "alive_probe"}
@@ -145,6 +146,42 @@ def _accumulate_host_results(
         verification_assets.extend(real_ip_assets)
 
 
+def _link_domain_ips(assets: list[Asset]) -> None:
+    """在域名与 real_ip/cdn_bypass/dns 的 IP 间建双向引用; IP 仍独立资产。"""
+    dom2ips: dict[str, set[str]] = {}
+    ip2doms: dict[str, set[str]] = {}
+    for asset in assets:
+        meta = asset.metadata or {}
+        if asset.asset_type == "domain":
+            host = str(asset.asset).strip().lower().rstrip(".")
+            for ip in meta.get("a_records", []):
+                ip_text = str(ip).strip()
+                if ip_text:
+                    dom2ips.setdefault(host, set()).add(ip_text)
+                    ip2doms.setdefault(ip_text, set()).add(host)
+        elif asset.asset_type == "ip":
+            ip = str(asset.asset).strip()
+            if not ip:
+                continue
+            for key in ("domain", "target"):
+                domain = str(meta.get(key) or "").strip().lower().rstrip(".")
+                # 跳过 IP 字面量"域名":IP 型输入的 real_ip target 是 IP 自身，自引用无意义且污染图
+                if domain and not _is_ip(domain):
+                    dom2ips.setdefault(domain, set()).add(ip)
+                    ip2doms.setdefault(ip, set()).add(domain)
+
+    for asset in assets:
+        asset.metadata = dict(asset.metadata or {})
+        if asset.asset_type == "domain":
+            ips = dom2ips.get(str(asset.asset).strip().lower().rstrip("."))
+            if ips:
+                asset.metadata["real_ips"] = sorted(ips)
+        elif asset.asset_type == "ip":
+            domains = ip2doms.get(str(asset.asset).strip())
+            if domains:
+                asset.metadata["resolved_domains"] = sorted(domains)
+
+
 def verify_assets_sync(assets: list[Asset], settings: Settings) -> tuple[list[Asset], dict[str, int]]:
     hosts = _unique_hosts(assets)
     web_targets, service_pairs = _split_probe_targets(assets)
@@ -173,6 +210,7 @@ def verify_assets_sync(assets: list[Asset], settings: Settings) -> tuple[list[As
     verification_assets.extend(bypass_assets)
     summary["alive_probe_failures"] = len(probe_failures)
     summary["unreachable_reasons"] = _reason_breakdown(probe_failures)
+    _link_domain_ips(verification_assets)
     return verification_assets, summary
 
 
@@ -206,6 +244,7 @@ async def verify_assets_async(assets: list[Asset], settings: Settings) -> tuple[
     verification_assets.extend(bypass_assets)
     summary["alive_probe_failures"] = len(probe_failures)
     summary["unreachable_reasons"] = _reason_breakdown(probe_failures)
+    _link_domain_ips(verification_assets)
     return verification_assets, summary
 
 
@@ -254,9 +293,10 @@ def _merge_probe_evidence(asset: Asset, probe: Asset) -> None:
     merged = asset.raw.setdefault("merged_sources", [])
     if not any(isinstance(item, dict) and item.get("source") == "alive_probe" for item in merged):
         merged.append({"source": "alive_probe", "raw": {"probe_asset": str(probe.asset)}})
+    # 删“待验证/噪音资产”标签与可达性判定统一口径：错误页标题(403/404/5xx)不算有意义，
+    # 避免“200 但页面是错误页”被摘掉待验证标签却仍判 pending，标签与可达性打架。
     status = _status_int(probe_meta.get("status_code"))
-    title = str(probe_meta.get("title") or "").strip()
-    if status is not None and 200 <= status < 400 and title:
+    if status is not None and 200 <= status < 400 and is_meaningful_title(probe_meta.get("title")):
         asset.tags = [tag for tag in asset.tags if tag not in {"待验证", "噪音资产"}]
 
 

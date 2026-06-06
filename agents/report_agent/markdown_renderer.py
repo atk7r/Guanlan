@@ -47,4 +47,5 @@ def render_markdown(
         source_counts=summary.get("source_counts") if isinstance(summary.get("source_counts"), dict) else None,
         classification=classification,
         classification_path=classification_path,
+        wildcard_clusters=payload.get("wildcard_clusters") if isinstance(payload.get("wildcard_clusters"), list) else None,
     )

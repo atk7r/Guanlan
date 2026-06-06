@@ -78,6 +78,7 @@ def write_markdown_report(
     source_counts: dict[str, Any] | None = None,
     classification: dict[str, Any] | None = None,
     classification_path: str | Path | None = None,
+    wildcard_clusters: list[dict[str, Any]] | None = None,
 ) -> Path:
     items = [_normalize_asset(item) for item in assets]
     layers = _layer_assets(items)
@@ -124,6 +125,7 @@ def write_markdown_report(
     lines.extend(_asset_table("## 5. 低质量资产", layers["low"], reachability_reason=True))
     lines.extend(_high_value_section(layers["confirmed"], high_value_lookup))
     lines.extend(_cluster_section(items, target))
+    lines.extend(_wildcard_section(wildcard_clusters))
     lines.extend(_classification_sections(classification_payload, classification_note, layers))
     lines.extend(_error_section(error_items, task_items))
     lines.extend(
@@ -164,6 +166,30 @@ def _cluster_section(items: list[Asset], target: str | None) -> list[str]:
         evidence = "/".join(cluster.get("evidence", {}).keys()) or "—"
         members = ", ".join(cluster["members"][:4]) + (" …" if cluster["size"] > 4 else "")
         lines.append(f"| {ctype} | {_escape(provider)} | {cluster['size']} | {evidence} | {_escape(members)} |")
+    lines.append("")
+    return lines
+
+
+def _wildcard_section(clusters: list[dict[str, Any]] | None) -> list[str]:
+    """泛解析簇章节：展示被通配 DNS 收敛的噪音子域簇。"""
+    if not clusters:
+        return []
+    lines = [
+        "",
+        "## 泛解析簇（通配 DNS 收敛）",
+        "",
+        "> 通配解析(*.zone)灌入的随机前缀子域已收敛为代表条目；下表为被塌缩的噪音簇。",
+        "",
+        "| 通配后缀 | 兜底状态 | 收敛子域数 | 样例成员 |",
+        "|---|---:|---:|---|",
+    ]
+    for cluster in clusters:
+        members = cluster.get("members") or []
+        sample = ", ".join(members[:4]) + (" ..." if len(members) > 4 else "")
+        count = cluster.get("count", len(members))
+        lines.append(
+            f"| {_escape(str(cluster.get('zone', '')))} | {cluster.get('catchall_status') or '-'} | {count} | {_escape(sample)} |"
+        )
     lines.append("")
     return lines
 
@@ -596,14 +622,17 @@ def _is_cdn_asset(asset: Asset) -> bool:
 def _fallback_category(asset: Asset, root: str) -> tuple[str, str]:
     if "噪音资产" in asset.tags or _asset_layer(asset) == "low":
         return "noise", "unrelated"
+    if asset.asset_type == "ip":
+        meta = asset.metadata or {}
+        if _is_cdn_asset(asset) or meta.get("probable_cdn"):
+            return "third_party", "third_party"
+        resolved = [str(domain).lower().rstrip(".") for domain in meta.get("resolved_domains", [])]
+        if root and any(domain == root or domain.endswith(f".{root}") for domain in resolved):
+            return "core_assets", "core"
+        return "third_party", "third_party"
     host = _asset_host(asset.asset)
     if root and (host == root or host.endswith(f".{root}")):
         return "core_assets", "core"
-    if asset.asset_type == "ip":
-        # CDN/WAF 节点 IP 不算本单位核心资产，归第三方
-        if _is_cdn_asset(asset):
-            return "third_party", "third_party"
-        return "core_assets", "secondary"
     return "third_party", "third_party"
 
 

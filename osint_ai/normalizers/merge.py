@@ -19,6 +19,7 @@ from osint_ai.schemas import Asset
 SET_FIELDS = {
     "products", "product_types", "product_catalogs", "product_vendors",
     "favicon_hash", "cname", "dns_a", "cert_sans", "page_types", "image_tags", "tags",
+    "real_ips", "resolved_domains",
 }
 # 分组键 / 单独处理，不当标量（last_seen 由 Asset.last_seen 取 max，不当冲突）
 SKIP_FIELDS = {"canonical_key", "host", "sources", "last_seen"}

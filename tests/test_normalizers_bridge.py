@@ -164,6 +164,28 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(once[0].metadata["reachability"], "pending")
         self.assertEqual(twice[0].metadata["reachability"], "pending")
 
+    def test_domain_ip_reference_fields_survive_rebuild_twice(self):
+        asset = Asset(
+            asset="https://a.example.edu",
+            asset_type="url",
+            source="dns",
+            raw={},
+            metadata={
+                "real_ips": ["1.1.1.1"],
+                "resolved_domains": ["a.example.edu"],
+                "probable_cdn": True,
+            },
+        )
+        once = normalize_legacy_assets([asset])
+        twice = normalize_legacy_assets(once)
+
+        self.assertEqual(once[0].metadata["real_ips"], ["1.1.1.1"])
+        self.assertEqual(once[0].metadata["resolved_domains"], ["a.example.edu"])
+        self.assertIs(once[0].metadata["probable_cdn"], True)
+        self.assertEqual(twice[0].metadata["real_ips"], ["1.1.1.1"])
+        self.assertEqual(twice[0].metadata["resolved_domains"], ["a.example.edu"])
+        self.assertIs(twice[0].metadata["probable_cdn"], True)
+
     def test_empty(self):
         self.assertEqual(normalize_legacy_assets([]), [])
 

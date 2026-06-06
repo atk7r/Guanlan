@@ -14,8 +14,10 @@ from typing import Any, List
 
 from agents.collect_agent.asset_verification import query_tasks_only, verify_assets_async
 from osint_ai.ai.semantic_cleaner import clean_assets
+from osint_ai.collectors.dnsx import dnsx_available, resolve_dns
 from osint_ai.normalizers.bridge import normalize_legacy_assets
 from osint_ai.normalizers.cluster import cluster_assets
+from osint_ai.normalizers.wildcard import collapse_wildcards, prune_wildcard_noise
 from osint_ai.ai.strategy_bridge import load_ai_strategy, validate_strategy_tasks
 from osint_ai.ai.strategy_generator import generate_tasks
 from agents.strategy_agent.strategy_library import build_tasks_from_template
@@ -42,10 +44,17 @@ def run_full_workflow(args: argparse.Namespace, environment_summary: dict[str, A
     errors = ErrorRecorder()
     settings = Settings.from_mode("full")
     summary = asyncio.run(_dispatch_query_phases(query_tasks, settings=settings, writer=memory_writer, errors=errors))
-    probe_assets = _prepare_probe_assets(memory_writer.assets, settings.max_assets)
+    normalized_assets = normalize_legacy_assets(memory_writer.assets)
+    wildcard_resolver = (lambda hosts: resolve_dns(hosts, timeout=settings.timeout)) if dnsx_available() else None
+    normalized_assets, pre_pruned = prune_wildcard_noise(normalized_assets, target, resolve_fn=wildcard_resolver)
+    probe_assets = normalized_assets[: settings.max_assets]
     verification_assets, verification_summary = asyncio.run(verify_assets_async(probe_assets, settings))
 
     current_assets: List[Asset] = clean_assets(normalize_legacy_assets([*probe_assets, *verification_assets]))
+    # 泛解析塌缩:把通配噪音子域收敛成代表 + 簇明细(dnsx 可用走主动探测，否则按占比被动判定)
+    current_assets, wildcard_clusters = collapse_wildcards(
+        current_assets, target, resolve_fn=wildcard_resolver, pre_pruned=pre_pruned
+    )
     normalized_list = normalize_legacy_assets(current_assets)
 
     finished_at = _utc_now()
@@ -57,6 +66,7 @@ def run_full_workflow(args: argparse.Namespace, environment_summary: dict[str, A
         "assets": [asset.to_dict() for asset in current_assets],
         "normalized_assets": [asset.to_dict() for asset in normalized_list],
         "asset_clusters": cluster_assets(normalized_list, target),
+        "wildcard_clusters": wildcard_clusters,
         "errors": [record.__dict__ for record in errors.records],
         "summary": {
             "status": "ok",
@@ -76,7 +86,10 @@ def run_full_workflow(args: argparse.Namespace, environment_summary: dict[str, A
 
 
 def _prepare_probe_assets(assets: list[Asset], max_assets: int) -> list[Asset]:
-    """Normalize platform hits, merge by canonical_key, then cap unique assets before probing."""
+    """Normalize platform hits, merge by canonical_key, then cap unique assets before probing.
+
+    full workflow 已内联(归一→剪枝→截断);此函数仍供 dev workflow 复用。
+    """
     return normalize_legacy_assets(assets)[:max_assets]
 
 

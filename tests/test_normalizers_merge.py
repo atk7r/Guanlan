@@ -69,6 +69,20 @@ class MergeTest(unittest.TestCase):
         self.assertNotIn("custom_list", out[0].metadata)
         self.assertNotIn("custom_dict", out[0].metadata)
 
+    def test_domain_ip_reference_fields_are_union_merged(self):
+        a = mk("dns", "a.example.edu", 443, real_ips=["1.1.1.1"], resolved_domains=["a.example.edu"])
+        b = mk("real_ip", "a.example.edu", 443, real_ips=["2.2.2.2", "1.1.1.1"], resolved_domains=["b.example.edu"])
+        out = merge_normalized_assets([a, b])
+        m = out[0].metadata
+        self.assertEqual(sorted(m["real_ips"]), ["1.1.1.1", "2.2.2.2"])
+        self.assertEqual(sorted(m["resolved_domains"]), ["a.example.edu", "b.example.edu"])
+
+    def test_probable_cdn_scalar_is_preserved(self):
+        a = mk("dns", "edge.example.edu", 443, probable_cdn=True)
+        b = mk("fofa", "edge.example.edu", 443)
+        out = merge_normalized_assets([a, b])
+        self.assertIs(out[0].metadata["probable_cdn"], True)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -90,6 +90,25 @@ class HelperTests(unittest.TestCase):
         self.assertFalse(lookup[rw._asset_hostport("www.x.edu")])
 
 
+class FallbackCategoryTests(unittest.TestCase):
+    def test_probable_cdn_ip_is_third_party(self) -> None:
+        asset = _asset(asset="1.1.1.1", asset_type="ip", source="dns", metadata={"probable_cdn": True})
+        self.assertEqual(rw._fallback_category(asset, "x.edu.cn"), ("third_party", "third_party"))
+
+    def test_ip_resolved_to_target_domain_is_core(self) -> None:
+        asset = _asset(
+            asset="2.2.2.2",
+            asset_type="ip",
+            source="real_ip",
+            metadata={"resolved_domains": ["oa.x.edu.cn"]},
+        )
+        self.assertEqual(rw._fallback_category(asset, "x.edu.cn"), ("core_assets", "core"))
+
+    def test_orphan_ip_is_third_party(self) -> None:
+        asset = _asset(asset="3.3.3.3", asset_type="ip", source="zerozone", metadata={})
+        self.assertEqual(rw._fallback_category(asset, "x.edu.cn"), ("third_party", "third_party"))
+
+
 class LayerAssetsTests(unittest.TestCase):
     def test_membership_and_high_value_gate(self) -> None:
         confirmed = _confirmed_sso()
