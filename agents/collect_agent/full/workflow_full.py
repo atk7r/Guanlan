@@ -32,17 +32,20 @@ SCHEMA_VERSION = "1.0"
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 
-def run_full_workflow(args: argparse.Namespace, environment_summary: dict[str, Any]) -> dict[str, Any]:
+def run_collect_pipeline(args: argparse.Namespace, environment_summary: dict[str, Any], *, mode: str) -> dict[str, Any]:
+    if mode not in {"full", "dev"}:
+        raise ValueError("mode must be full or dev")
     """执行正式采集 workflow，返回 collect_result payload。"""
     started_at = _utc_now()
     target = _normalize_target(args.target)
     timestamp = _make_timestamp()
-    result_path = PROJECT_ROOT / "output" / "collect_agent" / "full_results" / f"{target}_{timestamp}.json"
+    subdir = "dev_results" if mode == "dev" else "full_results"
+    result_path = PROJECT_ROOT / "output" / "collect_agent" / subdir / f"{target}_{timestamp}.json"
     tasks = _load_tasks(args, target)
     query_tasks = query_tasks_only(tasks)
     memory_writer = MemoryResultWriter()
     errors = ErrorRecorder()
-    settings = Settings.from_mode("full")
+    settings = Settings.from_mode(mode)
     summary = asyncio.run(_dispatch_query_phases(query_tasks, settings=settings, writer=memory_writer, errors=errors))
     normalized_assets = normalize_legacy_assets(memory_writer.assets)
     wildcard_resolver = (lambda hosts: resolve_dns(hosts, timeout=settings.timeout)) if dnsx_available() else None
@@ -58,7 +61,7 @@ def run_full_workflow(args: argparse.Namespace, environment_summary: dict[str, A
     normalized_list = normalize_legacy_assets(current_assets)
 
     finished_at = _utc_now()
-    payload = _base_payload(target, "full", created_at=started_at) | {
+    payload = _base_payload(target, mode, created_at=started_at) | {
         "updated_at": finished_at,
         "runtime_check": environment_summary,
         "strategy_summary": _strategy_summary(tasks, query_tasks, getattr(args, "strategy", None)),
@@ -82,7 +85,13 @@ def run_full_workflow(args: argparse.Namespace, environment_summary: dict[str, A
         },
     }
     _write_json(result_path, payload)
-    return payload | {"paths": {"collect_result": result_path.as_posix()}}
+    path_key = "dev_result" if mode == "dev" else "collect_result"
+    return payload | {"paths": {path_key: result_path.as_posix()}}
+
+
+def run_full_workflow(args: argparse.Namespace, environment_summary: dict[str, Any]) -> dict[str, Any]:
+    """鎵ц姝ｅ紡閲囬泦 workflow锛岃繑鍥?collect_result payload銆?"""
+    return run_collect_pipeline(args, environment_summary, mode="full")
 
 
 def _prepare_probe_assets(assets: list[Asset], max_assets: int) -> list[Asset]:

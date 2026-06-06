@@ -129,7 +129,7 @@ tool: read_collect_json
 input: {"path": "<collect_json_path>"}
 ```
 
-成功条件：返回 `summary`、`verification_summary`、`tls_summary` 等摘要。  
+成功条件：返回 `summary`、`strategy_summary`、`verification_summary`、`wildcard_clusters` 等 full/dev 统一摘要。
 失败处理：确认路径是否来自第 3 步返回值；不要猜 CWD 相对路径。  
 禁止事项：不要默认 `view="full"` 读取完整 collect JSON。
 
