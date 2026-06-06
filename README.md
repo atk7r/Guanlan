@@ -127,35 +127,15 @@ output/report_agent/
 
 高价值入口只从“已确认可达”里筛选。
 
-## 7. 运行学习（可选）
 
-手动学习：
-
-```powershell
-.venv\Scripts\python.exe scripts\run_learning.py --target example.edu --target-type education --collect output/collect_agent/full_results/example.json
-```
-
-只看学习提案、不写入：
-
-```powershell
-.venv\Scripts\python.exe scripts\run_learning.py --target example.edu --target-type education --collect output/collect_agent/full_results/example.json --no-write
-```
-
-如果希望 CLI 采集结束后自动学习，编辑 `apps/config/config.ini`：
-
-```ini
-[learning]
-auto_learn = true
-```
-
-## 8. 常用验证命令
+## 7. 常用验证命令
 
 ```powershell
 .venv\Scripts\python.exe -m unittest discover -s tests -p "test_*.py"
 .venv\Scripts\python.exe -m compileall agents apps osint_ai osint_mcp runtime scripts tests main.py -q
 ```
 
-## 9. 更多说明
+## 8. 更多说明
 
 - AI / Agent 接手说明：`README_ROBOT.md`
 - Claude / Codex 执行手册：`CLAUDE.md`
