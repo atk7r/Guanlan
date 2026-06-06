@@ -82,15 +82,7 @@ output/report_agent/
 
 高价值入口只从“已确认可达”里筛选。
 
-
-## 5. 常用验证命令
-
-```powershell
-.venv\Scripts\python.exe -m unittest discover -s tests -p "test_*.py"
-.venv\Scripts\python.exe -m compileall agents apps osint_ai osint_mcp runtime scripts tests main.py -q
-```
-
-## 6. 更多说明
+## 5. 更多说明
 
 - AI / Agent 接手说明：`README_ROBOT.md`
 - Claude / Codex 执行手册：`CLAUDE.md`
