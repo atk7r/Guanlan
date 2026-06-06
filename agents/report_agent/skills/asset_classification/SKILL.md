@@ -21,7 +21,9 @@ This is a prompt-only Skill. It only reads a compact asset summary JSON and retu
       "source": "",
       "confidence": 0.0,
       "tls": {},
-      "status": ""
+      "status": "",
+      "resolved_domains": [],
+      "real_ips": []
     }
   ]
 }
@@ -74,6 +76,8 @@ Prefer stable business-semantic categories:
 - `noise`: 噪音、错误页、不可归属或明显误报
 
 You may add category ids when needed, but ids must be short ASCII strings.
+
+For IP assets, use `resolved_domains` as ownership and category evidence: if it contains the target root domain (for example `*.target.edu`), prefer `ownership=core`; if it is empty or only contains non-target domains, prefer `ownership=third_party` or `ownership=unrelated`. Domain semantics in `resolved_domains` can also guide categories, such as `imap`/`pop`/`smtp` for mail, `vpn`/`webvpn` for VPN, and `sso`/`cas`/`auth` for authentication.
 
 ## Constraints
 

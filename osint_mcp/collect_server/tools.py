@@ -285,6 +285,8 @@ def _compact_asset(asset: dict[str, Any]) -> dict[str, Any]:
         "waf_vendor": metadata.get("waf_vendor"),
         "alive_probe_attempted": metadata.get("alive_probe_attempted"),
         "alive_probe_targets": metadata.get("alive_probe_targets") or [],
+        "resolved_domains": metadata.get("resolved_domains") or [],
+        "real_ips": metadata.get("real_ips") or [],
     }
 
 

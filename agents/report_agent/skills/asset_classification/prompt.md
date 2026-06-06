@@ -15,7 +15,9 @@ Input is exactly one JSON object:
       "source": "",
       "confidence": 0.0,
       "tls": {},
-      "status": ""
+      "status": "",
+      "resolved_domains": [],
+      "real_ips": []
     }
   ]
 }
@@ -72,6 +74,7 @@ Rules:
 - `architecture.nodes[].id` must be declared before an edge can reference it.
 - `architecture.edges` may point to nodes or to `asset:<asset>` where `<asset>` is exactly one of the output `assets[].asset` strings.
 - Put third-party side stations in `sidestations` and also classify them as `third_party` or `noise` when they appear in `assets`.
+- For IP assets, use `resolved_domains` as ownership and category evidence: if it contains the target root domain (for example `*.target.edu`), prefer `ownership=core`; if it is empty or only contains non-target domains, prefer `ownership=third_party` or `ownership=unrelated`. Domain semantics in `resolved_domains` can also guide categories, such as `imap`/`pop`/`smtp` for mail, `vpn`/`webvpn` for VPN, and `sso`/`cas`/`auth` for authentication.
 - Build architecture for readability: organization at the top, business category nodes under it, asset nodes under categories, third-party/side-station assets separated, and high-value assets marked with `is_high_value=true`.
 - If evidence is weak, choose lower confidence and explain briefly in Chinese.
 

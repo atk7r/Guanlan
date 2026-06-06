@@ -151,7 +151,7 @@ input: {"path": "<collect_json_path>", "view": "assets", "offset": 0, "limit": 5
 
 ```text
 skill: agents/report_agent/skills/asset_classification
-input: collect JSON 的资产摘要（asset/asset_type/title/tags/source/confidence/tls/status），不要输入 body 全文、secret、cookie、token、headers。
+input: collect JSON 的资产摘要（asset/asset_type/title/tags/source/confidence/tls/status/resolved_domains/real_ips），不要输入 body 全文、secret、cookie、token、headers。
 ```
 
 成功后先自检：
@@ -358,7 +358,7 @@ AI 资产语义分类：
 
 - “已确认可达 / 待验证 / 低质量”是确定性可达性分层；“认证入口 / 教务 / 图书馆 / OA / VPN / 院系站群 / 第三方旁站 / 噪音”等是 AI 业务语义分类，两者正交。
 - 代码不直接调用 LLM；资产语义分类只能来自 `asset_classification` skill 输出 JSON，代码只做 `validate_asset_classification` 校验、规范化、渲染和兜底。
-- `asset_classification` 输入只能是资产摘要：`asset`、`asset_type`、`title`、`tags`、`source`、`confidence`、`tls`、`status`；禁止喂 body 全文、secret、cookie、token、headers。
+- `asset_classification` 输入只能是资产摘要：`asset`、`asset_type`、`title`、`tags`、`source`、`confidence`、`tls`、`status`、`resolved_domains`、`real_ips`；禁止喂 body 全文、secret、cookie、token、headers。
 - 分类 JSON 保存到 `output/report_agent/<target>/classification.json` 后，通过 `generate_report(..., classification_path=...)` 消费。同一目标的报告产物（`report.md`、`asset_map.html`、`summary.json`、`classification.json`）统一收敛在 `output/report_agent/<target>/`，每次覆盖、不分 `reports/`、`latest/`、`run_id` 子层。
 - 分类缺失时保持旧报告形态；分类 JSON 无效、读取失败或反复校验不过时，报告用确定性弱分类兜底并继续生成。
 - 待验证资产表在有分类 JSON 或兜底分类时，应显示 AI/兜底语义原因；该原因来自 `assets[].reason`、类目、归属和置信度。
