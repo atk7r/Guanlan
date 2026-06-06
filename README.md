@@ -60,34 +60,7 @@ dev = true
 
 CLI 和 MCP 都不用传 `mode`，只改这个配置即可。
 
-## 4. 运行采集
-
-单目标采集：
-
-```powershell
-.venv\Scripts\python.exe main.py --target example.com
-```
-
-指定目标类型：
-
-```powershell
-.venv\Scripts\python.exe main.py --target example.com --target-type education
-```
-
-使用已生成策略：
-
-```powershell
-.venv\Scripts\python.exe main.py --target example.com --strategy output/strategy_agent/generated/example.com.iterated.json
-```
-
-采集结果通常会写入：
-
-```text
-output/collect_agent/dev_results/
-output/collect_agent/full_results/
-```
-
-## 5. 查看采集摘要
+## 4. 查看采集摘要
 
 ```powershell
 .venv\Scripts\python.exe scripts\show_collect.py output/collect_agent/full_results/example.com_*.json
@@ -105,7 +78,7 @@ output/collect_agent/full_results/
 
 资产很多时，不要读取完整 JSON；用分页读取 assets 视图。
 
-## 6. 生成报告
+## 5. 生成报告
 
 CLI 采集后可用 report agent 生成报告。报告会包含：
 
@@ -128,14 +101,14 @@ output/report_agent/
 高价值入口只从“已确认可达”里筛选。
 
 
-## 7. 常用验证命令
+## 6. 常用验证命令
 
 ```powershell
 .venv\Scripts\python.exe -m unittest discover -s tests -p "test_*.py"
 .venv\Scripts\python.exe -m compileall agents apps osint_ai osint_mcp runtime scripts tests main.py -q
 ```
 
-## 8. 更多说明
+## 7. 更多说明
 
 - AI / Agent 接手说明：`README_ROBOT.md`
 - Claude / Codex 执行手册：`CLAUDE.md`
