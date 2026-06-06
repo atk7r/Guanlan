@@ -1,6 +1,6 @@
-# OSINT AI Robot README
+# Guanlan Robot README
 
-本文件给 AI / Agent / 自动化接手本仓库时使用。人类介绍看 `README.md`；当前事实快照先看 `HANDOFF.md`；长期执行规则以 `CLAUDE.md` 为准。用户的最新指令优先级最高。
+本文件给 AI / Agent / 自动化接手 Guanlan 仓库时使用。人类介绍看 `README.md`；当前事实快照先看 `HANDOFF.md`；长期执行规则以 `CLAUDE.md` 为准。用户的最新指令优先级最高。
 
 ## 接手顺序
 
