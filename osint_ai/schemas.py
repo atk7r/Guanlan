@@ -35,23 +35,15 @@ FORBIDDEN_TASK_FIELDS = {
     "x-quake-token",
 }
 
-SOURCE_CONFIDENCE: Dict[str, float] = {
-    "alive_probe": 0.95,
-    "dns": 0.85,
-    "real_ip": 0.78,
-    "cert": 0.75,
-    "quake": 0.60,
-    "fofa": 0.68,
-    "zerozone": 0.66,
-    "hunter": 0.66,
-    "github": 0.6,
-    "unknown": 0.5,
-}
+# 中性来源可信度：取消按来源拍脑袋的主观加权（原 fofa 0.68 / quake 0.66 等无实证依据，
+# 却传导到排序与可达性分层）。可信度判定改由确定性信号（alive_probe + 状态码 + 有意义标题
+# + 确定性标签）承担；confidence 字段保留为中性常量，不再驱动任何筛选/排序/分层决策。
+NEUTRAL_CONFIDENCE = 0.5
 
 
 def source_confidence_for(source: str) -> float:
-    """返回不同数据来源的基础可信度。"""
-    return SOURCE_CONFIDENCE.get(source, SOURCE_CONFIDENCE["unknown"])
+    """返回中性来源可信度（统一值，不再按来源主观加权）。"""
+    return NEUTRAL_CONFIDENCE
 
 
 def utc_now_iso() -> str:

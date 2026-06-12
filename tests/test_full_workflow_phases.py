@@ -40,7 +40,7 @@ class QueryPhaseTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ProbeAssetPreparationTests(unittest.TestCase):
-    def test_prepare_probe_assets_normalizes_merges_then_truncates(self) -> None:
+    def test_prepare_probe_assets_normalizes_merges_without_silent_truncation(self) -> None:
         assets = [
             Asset(
                 asset="https://a.edu",
@@ -71,11 +71,25 @@ class ProbeAssetPreparationTests(unittest.TestCase):
             ),
         ]
 
+        # max_assets=1 仅作告警阈值，不再静默丢弃资产：a.edu(合并) + b.edu:8080 都保留进探活。
         prepared = workflow_full._prepare_probe_assets(assets, max_assets=1)
 
-        self.assertEqual(len(prepared), 1)
-        self.assertEqual(prepared[0].metadata["canonical_key"], "a.edu")
-        self.assertEqual(sorted(prepared[0].metadata["sources"]), ["fofa", "quake"])
+        self.assertEqual(len(prepared), 2)
+        keys = sorted((asset.metadata or {}).get("canonical_key") for asset in prepared)
+        self.assertEqual(keys, ["a.edu", "b.edu:8080"])
+        merged = next(a for a in prepared if (a.metadata or {}).get("canonical_key") == "a.edu")
+        self.assertEqual(sorted(merged.metadata["sources"]), ["fofa", "quake"])
+
+    def test_probe_assets_all_keeps_everything_and_warns_over_threshold(self) -> None:
+        assets = [
+            Asset(asset=f"h{i}.edu", asset_type="domain", source="fofa",
+                  metadata={"canonical_key": f"h{i}.edu", "host": f"h{i}.edu"})
+            for i in range(5)
+        ]
+        with self.assertLogs("agents.collect_agent.full.workflow_full", level="WARNING"):
+            kept = workflow_full._probe_assets_all(assets, max_assets=2)
+        # 超过阈值只告警，资产一个不丢
+        self.assertEqual(len(kept), 5)
 
 
 class RootExtractionTests(unittest.TestCase):

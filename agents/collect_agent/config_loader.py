@@ -33,6 +33,7 @@ class CollectModeConfig:
     asset_timeout: float
     enable_favicon: bool
     max_assets: int
+    max_pages: int = 1
 
 
 @dataclass(frozen=True)
@@ -185,6 +186,7 @@ def _load_mode_config(parser: configparser.ConfigParser, mode: str) -> CollectMo
         asset_timeout=parser.getfloat(section, "asset_timeout"),
         enable_favicon=parser.getboolean(section, "enable_favicon"),
         max_assets=parser.getint(section, "max_assets"),
+        max_pages=parser.getint(section, "max_pages", fallback=1),
     )
     _validate_mode_config(config)
     return config
@@ -199,6 +201,8 @@ def _validate_mode_config(config: CollectModeConfig) -> None:
         raise ValueError(f"{config.mode}.asset_timeout must be positive")
     if config.max_assets < 1:
         raise ValueError(f"{config.mode}.max_assets must be >= 1")
+    if config.max_pages < 1:
+        raise ValueError(f"{config.mode}.max_pages must be >= 1")
 
 
 def _validate_proxy_config(config: Socks5ProxyConfig) -> None:

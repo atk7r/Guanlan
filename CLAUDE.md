@@ -61,8 +61,10 @@ auto_learn = false
    - 失败 / `validate_strategy_object` 不过 -> 兜底（流 1 用 `build_strategy_from_template`，流 2 用 base），仍得到一份合法的 query-only strategy。
 3. 采集：`collect-agent.run_collect(target, strategy_path)`（见 §2.1 第 3 步起）。
 4. 摘要：`read_collect_json` 读 summary（§2.1 第 4–5 步），需要资产再分页。
-5. 报告：**默认必跑 AI 资产分类链路**——先走 `asset_classification` skill -> `report-agent.validate_asset_classification` -> `report-agent.save_asset_classification`，再带 `classification_path` 调用 `report-agent.generate_report`（§2.1 第 6–7 步）。只有用户明确说“不要分类 / 快速出报告”时，才允许跳过分类直接 `generate_report`。分类缺失、校验反复不过或读取失败时报告必须兜底不中断（但不得用“没说要分类”当作跳过分类的理由）。
-6. 学习（可选）：按 §2.3 单独运行 learning/memory，沉淀本轮经验供下一轮流 2 使用。
+5. ZeroZone 候选裁定（采集结果含 `zerozone_candidates` 时执行）：ZeroZone 是威胁情报源，关联宽松，其资产已被采集层与主资产池隔离，按 `zz_relation` 标注归属度（`supplementary`/`likely_target`/`org_match`/`cross_org_candidate`）。AI 读 collect JSON 的 `zerozone_candidates`，重点裁定 `cross_org_candidate`（疑似误报，未匹配任何核心资产）：结合 `zz_evidence`（中文依据）与 `zz_signals`（risk_score/leak/counterfeit）判断是否归入报告；`supplementary` 视为核心资产补充来源、`likely_target`/`org_match` 视为待确认关联资产。不得把 `cross_org_candidate` 直接当本单位暴露面结论。报告代码已确定性渲染「ZeroZone 关联情报候选」章节，AI 裁定结果作为补充说明。
+6. 报告：**默认必跑 AI 资产分类链路**——先走 `asset_classification` skill -> `report-agent.validate_asset_classification` -> `report-agent.save_asset_classification`，再带 `classification_path` 调用 `report-agent.generate_report`（§2.1 第 6–7 步）。只有用户明确说“不要分类 / 快速出报告”时，才允许跳过分类直接 `generate_report`。分类缺失、校验反复不过或读取失败时报告必须兜底不中断（但不得用“没说要分类”当作跳过分类的理由）。
+6.5. AI 自查回填（报告含 `needs_human` 资产时执行，人工只兜底）：`reachability_verdict=needs_human` 多来自「未探测 / 探测判不了」。先让 agent 把这些 host 交 `collect-agent.reverify_hosts(input_path, hosts)` 补一次**确定性探测**（DNS/real_ip/alive_probe，不调 LLM），写出 `*_reverified.json`；补探后 200/302/401 且标题有意义的，确定性可达性层自动升「已确认可达」，真正消解。再用 reverified collect JSON 重跑分类→报告（回到第 6 步），对仍判不了的资产保留 `needs_human` 落「待人工终裁」交人工。reverify 只补探测、不改任何可信度红线。
+7. 学习（可选）：按 §2.3 单独运行 learning/memory，沉淀本轮经验供下一轮流 2 使用。
 
 要点：**AI 专家组生成策略是默认路径**；只有专家组不可用或失败才退静态模板。纯采集（跳过第 2 步策略生成）只在用户明确要求或仅做快速验证时使用。
 
@@ -151,7 +153,7 @@ input: {"path": "<collect_json_path>", "view": "assets", "offset": 0, "limit": 5
 
 ```text
 skill: agents/report_agent/skills/asset_classification
-input: collect JSON 的资产摘要（asset/asset_type/title/tags/source/confidence/tls/status/resolved_domains/real_ips），不要输入 body 全文、secret、cookie、token、headers。
+input: collect JSON 的资产摘要（asset/asset_type/title/tags/source/confidence/tls/status/reachability/cdn_bypass/resolved_domains/real_ips），不要输入 body 全文、secret、cookie、token、headers。AI 可对 pending/low 资产给正交 reachability_verdict（likely_real/likely_noise/needs_human），不改「已确认可达」。
 ```
 
 成功后先自检：
@@ -350,22 +352,39 @@ output/strategy_agent/generated/
 
 - `metadata.alive_probe_attempted = true` 只表示尝试过验证，不等于确认可达。
 - `merged_sources` 或 `verified_by` 包含 `alive_probe`，且状态码/标题满足条件，才可说“已确认可达”。
-- SSO/VPN/Admin/API/登录等关键词只有在已确认可达后才能进入高价值入口判断。
+- 已取消「高/低价值」资产划分：报告与 asset_map 不再按重要性给资产打高价值标/排序，所有资产按业务类目 + 归属平铺呈现，价值由人工判断（信息全面性优先）。SSO/VPN/Admin/API/登录等仍可作为业务类目语义，但不构成价值高低分层。
 - WAF 403 不直接当噪声，通常留在待验证。
 - 泛解析收敛必须保守：探活前只剪“明显合成主机名”（hex/深嵌套/_/acme/localhost 等），不得按“解析到通配 IP”剪；顶点通配（如 `*.a.edu.cn`）只接受 dnsx 主动确认；探活后只塌缩“噪声且状态等于 catchall_status”的成员，状态偏离的命名子域（如 WAF 403/临时 502）继续保留待验证。
-- `tls_error = san_mismatch` 不作为高价值入口依据。
+- `tls_error = san_mismatch` 归低质量，不作为已确认可达依据。
+
+ZeroZone 关联情报候选：
+
+- ZeroZone（零零信安）是威胁情报源，不是测绘引擎，关联规则宽松（公司名 / 证书 / 备案号），易带回非目标组织资产（如把别校邮箱、公网科普站关联到目标）。采集层已把 ZeroZone 资产从主资产池（FOFA/Quake/Hunter）分离，单独写入 collect JSON 的 `zerozone_candidates`，不污染「已确认可达 / 待验证 / 低质量」分层。
+- 每条候选带 `zz_relation`（`supplementary`=已在核心资产中 / `likely_target`=同网段或子域 / `org_match`=组织名匹配 / `cross_org_candidate`=疑似误报）、`zz_evidence`（中文判定依据）、`zz_signals`（risk_score/leak/counterfeit/accuracy）。
+- `cross_org_candidate` 是疑似跨组织误报，**必须经 AI/人工裁定后才能纳入暴露面结论**，不得直接当本单位资产。报告代码确定性渲染「ZeroZone 关联情报候选」章节并单列疑似误报清单；`summary.json` 的 `zerozone_candidates` 字段给各关联度计数。
+
+组织 scope 查询关联候选：
+
+- 不止 ZeroZone——FOFA `org=`/`icp=`、Quake `org:`/`icp:`、Hunter `as_org=` 等**纯组织 scope 查询**（含组织字段且无 domain/host/cert/ip 约束）同样靠组织名召回，易带回旁站。采集层用 `_is_org_scope_query` 识别这类任务并在**探活前分流**（`split_org_scope_for_probe`）。
+- 分流规则（兼顾「每个真实资产都测试到」与「不让旁站污染主池」）：`supplementary`（已在核心）/`likely_target`（同网段·子域）/`org_match`（组织名匹配）→ **并入主采集正常探活、进主资产台账**；只有 `cross_org_candidate`（host/IP/网段/组织名全不匹配）→ 隔离写入 collect JSON 的 `org_scope_candidates`，不探活、不进主池。
+- `domain="x" && org="y"` 这类有强 scope 约束的组合查询是安全的，仍留在主采集。候选字段为中性 `relation`/`evidence`/`source`（fofa/quake/hunter）。
+- `cross_org_candidate` 需 AI/人工裁定。报告渲染「组织 scope 查询关联候选」章节并单列疑似旁站清单；`summary.json` 的 `org_scope_candidates` 给计数。AI 在评估阶段须一并裁定 `zerozone_candidates` 与 `org_scope_candidates`（ZeroZone 是威胁情报源，全部隔离待裁定，不并入探活；区别于 org-scope 的测绘源处理）。
 
 AI 资产语义分类：
 
 - “已确认可达 / 待验证 / 低质量”是确定性可达性分层；“认证入口 / 教务 / 图书馆 / OA / VPN / 院系站群 / 第三方旁站 / 噪音”等是 AI 业务语义分类，两者正交。
 - 代码不直接调用 LLM；资产语义分类只能来自 `asset_classification` skill 输出 JSON，代码只做 `validate_asset_classification` 校验、规范化、渲染和兜底。
-- `asset_classification` 输入只能是资产摘要：`asset`、`asset_type`、`title`、`tags`、`source`、`confidence`、`tls`、`status`、`resolved_domains`、`real_ips`；禁止喂 body 全文、secret、cookie、token、headers。
-- 分类 JSON 保存到 `output/report_agent/<target>/classification.json` 后，通过 `generate_report(..., classification_path=...)` 消费。同一目标的报告产物（`report.md`、`asset_map.html`、`summary.json`、`classification.json`）统一收敛在 `output/report_agent/<target>/`，每次覆盖、不分 `reports/`、`latest/`、`run_id` 子层。
+- `asset_classification` 输入只能是资产摘要：`asset`、`asset_type`、`title`、`tags`、`source`、`confidence`、`tls`、`status`、`reachability`、`cdn_bypass`、`resolved_domains`、`real_ips`；禁止喂 body 全文、secret、cookie、token、headers。`reachability`（confirmed/pending/low）只读;`cdn_bypass` 是确定性 CDN/WAF 源站绕过结局（`result`=matched/no_match/no_candidates）。
+- 分类 JSON 保存到 `output/report_agent/<target>/classification.json` 后，通过 `generate_report(..., classification_path=...)` 消费。同一目标的报告产物（`report.md`、`asset_map.html`、`summary.json`、`classification.json`、`recon.json`）统一收敛在 `output/report_agent/<target>/`，每次覆盖、不分 `reports/`、`latest/`、`run_id` 子层。
+- `recon.json` 是 **AI 可读测绘结果（攻击面清单）**，`generate_report` 确定性同步生成（`osint_ai/ai/recon.py`，不调 LLM），供**已授权**的 AI 渗透 agent 读取规划：含 `infrastructure`（IP→站点架构）、`assets`（每资产带 `reachability`/`verdict`/`needs_human`/`category`/`entry_type`/`protection`/`evidence`）、`entry_points`（SSO/VPN/admin/api/storage_console/monitoring 等高关注入口）、`needs_human`、`verification_tasks`。**只陈述侦察事实与核查建议，不含 exploit/payload/绕过步骤**；下游 agent 在授权内自行测试。结构由 `validate_recon`（report-agent MCP）确定性校验。
 - 分类缺失时保持旧报告形态；分类 JSON 无效、读取失败或反复校验不过时，报告用确定性弱分类兜底并继续生成。
 - 待验证资产表在有分类 JSON 或兜底分类时，应显示 AI/兜底语义原因；该原因来自 `assets[].reason`、类目、归属和置信度。
+- 探测判不了的资产（pending/low）可由 AI 给**正交可达性研判** `assets[].reachability_verdict` ∈ `likely_real`/`likely_noise`/`needs_human`，与确定性可达性分层正交、**不得改写「已确认可达」**（只对 pending/low 设，confirmed 永不设）。报告「待验证/低质量」表的「原因」列优先显示该研判 + 理由（缺失退确定性 `_reachability_analysis`），`needs_human` 资产单列「待人工终裁」章节交人工拍板。
+- `needs_human` 不直接甩给人工：先由 `collect-agent.reverify_hosts(input_path, hosts)` 对这些 host（含未探测的 DNS-only 资产）补一次确定性探测并把可达性回填到 `*_reverified.json`（见 §2.0 第 6.5 步），补探能升 `confirmed`/降 `low` 的就此消解；重跑分类→报告后仍判不了的才留给人工。reverify 复用 `verify_assets_async`+归一+可达性回填，纯探测不调 LLM、不改可达性红线。
+- verdict/业务类目按 `_asset_hostport` 归一匹配资产，url 形态（`https://x`）与裸 host（`x`）命中同一分类条目，避免探测过的资产漏匹配。
+- CDN/WAF 绕过结局 `metadata.cdn_bypass`（确定性）随可达性回填存活：`result`=`matched`（找到疑似源站）/`no_match`（试了候选都不是源站）/`no_candidates`（无历史候选可试，绕过未真正发起）。绕过失败（后两种）作为「探测判不了」证据喂 AI 研判，并在报告原因列确定性呈现；历史 DNS 源未接时恒为 `no_candidates`。
 - Markdown 报告内的架构图使用 Mermaid 纯文本代码块；组织节点在顶部，业务分类以 subgraph 分组，资产节点位于分类下方，第三方/旁站单独分组，并叠加可达性图标：✅已确认可达 / 🟡待验证 / ⛔低质量。
-- `generate_report` 同步生成 `asset_map.html` 单文件 HTML 资产测绘架构图：数据位于文件顶部 `const data`，渲染逻辑动态生成 DOM，不依赖外部框架、图片或联网；高价值清单由 `status==="high"` 自动筛出。
-- `asset_map.html` 的高价值清单必须先按归属分组：`本校/本单位资产` 与 `第三方/旁站·非本单位`；资产后括号内只写业务种类标签（如 `VPN`、`SSO`、`OA`、`邮件`、`真实IP`、`管理端口`），不要写 `本校资产`、`第三方旁站`、`非本校` 等归属词。归属由分组表达，种类由 `desc` 或模板兜底识别表达，并按种类排序。
+- `generate_report` 同步生成 `asset_map.html` 单文件 HTML 资产测绘架构图：数据位于文件顶部 `const data`，渲染逻辑动态生成 DOM，不依赖外部框架、图片或联网；不再渲染「高价值清单」，资产按业务类目卡片 + 第三方/旁站区块平铺，叠加可达性状态图标。
 - 项目根 `asset-mapping-viz/` 是通用“网络资产测绘结果可视化” Skill：references 负责分类/状态/desc 规则，`assets/template.html` 负责离线 HTML 渲染，`examples/data.example.json` 作为数据规范样例。换目标时只生成新的 data JSON，不改模板逻辑。
 
 ## 6. 学习与语义去重

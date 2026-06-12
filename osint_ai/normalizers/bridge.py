@@ -135,11 +135,52 @@ def _reachability_index(legacy: List[Asset]) -> Dict[str, Dict[str, Any]]:
     return idx
 
 
+# verification 过程元数据：_mark_attempted 探活后写到原始 assets 上，但平台 record 重建
+# （normalize_legacy_assets）只搬 tags 不搬 metadata，会被整条丢弃。需随 reachability 一起
+# 按 canonical_key 回填，供 report 原因分析 / MCP 摘要计数 / learning 探活计数消费。
+_VERIFY_PROCESS_FIELDS = (
+    "alive_probe_attempted",
+    "alive_probe_reachable",
+    "alive_probe_targets",
+    "dns_lookup_attempted",
+    "real_ip_attempted",
+    "unreachable_reason",
+    "unreachable_detail",
+    "cdn_bypass",
+)
+
+
+def _verify_process_index(legacy: List[Asset]) -> Dict[str, Dict[str, Any]]:
+    """从旧 assets 收集 _mark_attempted 写入的探活过程元数据，按 canonical_key 归档。
+
+    只采被标过（alive_probe_attempted）的资产；同 key 首条命中即固定（legacy 中 probe_assets
+    顺序在前，确定性）。reachable=False、unreachable_reason 等有效值如实保留。
+    """
+    idx: Dict[str, Dict[str, Any]] = {}
+    for asset in legacy:
+        meta = asset.metadata or {}
+        if not meta.get("alive_probe_attempted"):
+            continue
+        host = clean_host(asset.asset) or str(meta.get("ip") or "")
+        key = meta.get("canonical_key") or canonical_key(host, normalize_port(meta.get("port")))
+        if key in idx:
+            continue
+        idx[key] = {field: meta[field] for field in _VERIFY_PROCESS_FIELDS if field in meta}
+    return idx
+
+
 def _backfill_reachability(merged: List[Asset], legacy: List[Asset]) -> None:
-    """把探活结果按 canonical_key 回填进 normalized：status/title + reachability + alive_probe 来源。"""
+    """把探活结果按 canonical_key 回填进 normalized：status/title + reachability + alive_probe
+    来源 + 探活过程元数据（attempted/reachable/targets/unreachable_reason）。"""
     idx = _reachability_index(legacy)
+    proc_idx = _verify_process_index(legacy)
     for asset in merged:
         meta = asset.metadata
+        proc = proc_idx.get(meta.get("canonical_key"))
+        if proc:
+            # 平台 record 重建丢失的探活过程元数据，按 key 还原（在 reachability 之前，
+            # 即便该 key 无 reachability 信息也保证过程字段回填）
+            meta.update(proc)
         info = idx.get(meta.get("canonical_key"))
         if info is None:
             meta["reachability"] = "pending"

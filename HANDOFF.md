@@ -4,11 +4,11 @@
 
 ## 状态
 
-- 日期：2026-06-07
-- 当前分支：`feat/collect-normalizer-dedup-probe`
-- 最新提交：本次提交（顶点通配泛解析收敛修复，见 `git log -1`）
+- 日期：2026-06-12
+- 当前分支：`codex/guanlan-beta`
+- 最新提交：见 `git log -1`
 - 本轮提交线（均已 commit 本分支，未推远端）：见 `git log --oneline`
-- 当前基线：358 个单元测试通过（2026-06-07 本地验证）；`compileall` 通过
+- 当前基线：411 个单元测试通过（2026-06-12 本地验证）；`compileall` 通过
 - config 状态：`apps/config/config.ini` `dev = false`（full 模式）
 - 文档状态：`CLAUDE.md`、本文件已同步本轮改动
 
@@ -18,6 +18,15 @@
 - 运行时的大语言模型就是智能体本身，例如 Claude Code / Agent SDK；代码内部不直接调用大语言模型接口。
 - 代码保持确定性，只负责校验、规范化、兜底、采集、验证、学习和报告。
 - 智能体和技能产物只作为 JSON 参数传入代码；采集凭证留在运行环境中，智能体不读取、不输出、不保存密钥。
+
+## 最新完成（2026-06-12，VPN折叠/org-scope + 测活回填 + AI 可达性研判 + reverify + 取消高低价值）
+
+- **VPN 隧道折叠**：`osint_ai/normalizers/vpn_fold.py` 把同 vpn 后缀 + 同网关 IP 的反代隧道子域折叠成「网关 + N 条隧道」；占比只在已解析成员内算（避免未解析 url 形态稀释），未解析隧道随网关折叠、异 IP 真实资产保留。
+- **测活过程元数据回填修复**：`bridge._backfill_reachability` 新增 `_verify_process_index`，把 `_mark_attempted` 写的 `alive_probe_attempted/reachable/targets/unreachable_reason/cdn_bypass` 随可达性结论按 canonical_key 回填（平台 record 重建会丢，导致 tools 计数/MCP 视图/report 原因/learner 计数静默失效）。
+- **CDN 绕过结局**：`cdn_bypass()` 返回 `(origins, outcomes)`，绕过失败也记 `result=no_match/no_candidates` 戳到 fronted 域名（历史 DNS 源未接时恒 no_candidates）。
+- **AI 正交可达性研判**：`asset_classification` 输出可选 `reachability_verdict ∈ likely_real/likely_noise/needs_human`（只对 pending/low，不改「已确认可达」）；报告「原因」列优先显示研判 + 理由，`needs_human` 单列「待人工终裁」；verdict/类目按 `_asset_hostport` 跨 url/host 形态匹配。
+- **reverify_hosts 工具**：`agents/collect_agent/reverify.py` + collect-agent MCP，对 needs_human/未探测 host 补一次确定性探测、回填可达性写 `*_reverified.json`，补探 200/302/401+标题可合法升 confirmed；闭环＝采集→分类→reverify→重报告→残留落人工（CLAUDE.md §2.0 第 6.5 步）。
+- **取消高/低价值划分**：报告删「高价值入口」节、asset_map 删「高价值清单」/⭐、`is_high_value` 从 skill/校验器/兜底移除、show_collect 删 high_value、asset-mapping-viz（template/data/references/SKILL）status 收敛为 ok/risk/noise。保留学习层内部 `_is_high_value` 查询有效性指标。资产按业务类目 + 归属平铺，价值由人工判断。
 
 ## 最新完成（2026-06-07，泛解析收敛 + 域名↔IP 引用 + dev=full + AI 分类补字段）
 

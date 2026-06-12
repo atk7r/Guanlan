@@ -11,9 +11,10 @@ from typing import Any, Callable
 
 from agents.collect_agent.config_loader import resolve_mode
 from agents.collect_agent.input.batch_loader import run_batch
+from agents.collect_agent.reverify import reverify_hosts_in_payload
 from agents.collect_agent.workflow import run_collect_workflow
 from osint_ai.ai.strategy_bridge import load_strategy_file, validate_strategy_tasks
-from osint_ai.config import setup_logging
+from osint_ai.config import Settings, setup_logging
 from runtime.env_guard import ensure_environment_ready
 from runtime.environment_cache import load_or_create_environment_cache, refresh_environment_cache
 
@@ -163,6 +164,36 @@ def read_collect_json(path: str, view: str = "summary", offset: int = 0, limit: 
     raise ValueError("view must be summary, assets, errors, tasks or full")
 
 
+def reverify_hosts(input_path: str, hosts: list[str], progress: Progress = None) -> dict[str, Any]:
+    """对指定 host 补一次确定性探测，把新鲜可达性回填进 collect JSON（写出 *_reverified.json）。
+
+    供自主运营在 AI 判为 needs_human / 未探测的资产上「自己查→回填」：补探后若 200/302/401
+    且标题有意义，确定性可达性层合法升为「已确认可达」；仍判不了的才落人工。不调用 LLM。
+    """
+    if not isinstance(hosts, list) or not hosts:
+        raise ValueError("hosts must be a non-empty list")
+    result_path = _readable_path(input_path)
+    if result_path.suffix.lower() != ".json":
+        raise ValueError("only JSON collect results can be reverified")
+    _progress(progress, f"准备重验 {len(hosts)} 个 host（补确定性探测）")
+    setup_logging("INFO")
+    ensure_environment_ready(refresh=False)
+    payload = json.loads(result_path.read_text(encoding="utf-8"))
+    settings = Settings.from_mode(str(payload.get("mode") or "full"))
+    new_payload, summary = _call_with_heartbeat(
+        reverify_hosts_in_payload, progress, "重验探测执行中", payload, hosts, settings=settings
+    )
+    out_path = result_path.with_name(f"{result_path.stem}_reverified.json")
+    out_path.write_text(json.dumps(new_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {
+        "input_path": result_path.as_posix(),
+        "output_path": out_path.as_posix(),
+        "reverified_hosts": summary.get("reverified_hosts", 0),
+        "changed": summary.get("changed", 0),
+        "changes": summary.get("changes", []),
+    }
+
+
 def _make_args(**overrides: Any) -> argparse.Namespace:
     defaults = {
         "target": None,
@@ -281,10 +312,12 @@ def _compact_asset(asset: dict[str, Any]) -> dict[str, Any]:
         "tls_error": asset.get("tls_error") or metadata.get("tls_error"),
         "status_code": metadata.get("status_code"),
         "title": metadata.get("title"),
+        "reachability": metadata.get("reachability"),
         "waf_detected": metadata.get("waf_detected"),
         "waf_vendor": metadata.get("waf_vendor"),
         "alive_probe_attempted": metadata.get("alive_probe_attempted"),
         "alive_probe_targets": metadata.get("alive_probe_targets") or [],
+        "cdn_bypass": metadata.get("cdn_bypass"),
         "resolved_domains": metadata.get("resolved_domains") or [],
         "real_ips": metadata.get("real_ips") or [],
     }

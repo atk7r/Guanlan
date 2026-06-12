@@ -63,9 +63,25 @@ def clean_text(value: Any) -> str:
     return text.strip()
 
 
-# HTTP 错误页标题：探测/情报源即便返回 200，页面实为错误页（403/404/5xx 网关或服务错误）。
-# 判“已确认可达”时一律视为无意义标题——以探测看到的实际内容为准，避免 200+错误页被误判可达。
-_MEANINGLESS_TITLE_EXACT = {"403 forbidden", "404 not found", "forbidden", "not found", "error"}
+# HTTP 错误页/跳转页标题：探测/情报源即便返回 2xx/3xx，页面实为错误页（403/404/5xx 网关或
+# 服务错误）或纯跳转页（301/302 的占位标题）。判“已确认可达”时一律视为无意义标题——以探测看到
+# 的实际内容为准，避免 200+错误页、302 代理跳转页被误判可达（如 VPN 隧道子域返回“302 Found”）。
+_MEANINGLESS_TITLE_EXACT = {
+    "403 forbidden",
+    "404 not found",
+    "forbidden",
+    "not found",
+    "error",
+    "301 moved permanently",
+    "302 found",
+    "moved permanently",
+    "found",
+    "303 see other",
+    "307 temporary redirect",
+    "308 permanent redirect",
+    "redirecting",
+    "redirect",
+}
 _ERROR_TITLE_SUBSTR = (
     "bad gateway",
     "gateway timeout",

@@ -128,6 +128,11 @@ def _has_alive_probe(asset: dict[str, Any]) -> bool:
 
 
 def _is_confirmed(asset: dict[str, Any]) -> bool:
+    # 优先采用 bridge 回填的确定性可达性分层（与 report 的 _asset_layer 同口径），
+    # 不依赖合并后选中的展示形态/source；缺失时回退启发式判定（旧 collect JSON 兼容）。
+    reach = str((asset.get("metadata") or {}).get("reachability") or "")
+    if reach in {"confirmed", "pending", "low"}:
+        return reach == "confirmed"
     status = _status(asset)
     title = str((asset.get("metadata") or {}).get("title") or "").strip().lower()
     return _has_alive_probe(asset) and status in {200, 302, 401} and title not in {"", "403 forbidden", "404 not found", "error"}

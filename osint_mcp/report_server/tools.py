@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from agents.report_agent.report_writer import generate_report_from_collect_result, target_output_dir
-from osint_ai.ai.ai_output_validation import validate_asset_classification
+from osint_ai.ai.ai_output_validation import validate_asset_classification, validate_recon
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -25,6 +25,12 @@ def generate_report(input_path: str, classification_path: str | None = None) -> 
 def validate_asset_classification_object(classification: dict[str, Any]) -> dict[str, Any]:
     """确定性校验 asset_classification skill 输出，供 agent 自检。"""
     errors = validate_asset_classification(classification)
+    return {"valid": not errors, "errors": errors}
+
+
+def validate_recon_object(recon: dict[str, Any]) -> dict[str, Any]:
+    """确定性校验 recon.json（AI 可读测绘结果）结构，供 AI 渗透 agent 读取前自检。"""
+    errors = validate_recon(recon)
     return {"valid": not errors, "errors": errors}
 
 

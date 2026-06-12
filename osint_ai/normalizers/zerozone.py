@@ -85,6 +85,14 @@ def normalize_zerozone(record: Dict[str, Any]) -> Asset:
         "city": record.get("city"),
         "tags": list(record.get("tags") or []),
         "last_seen": record.get("timestamp") or record.get("explore_timestamp"),
+        # ZeroZone 独有信号：不进主 merge，但供 AI 评估阶段使用
+        "zz_risk_score": record.get("risk_score"),
+        "zz_leak": record.get("leak"),
+        "zz_counterfeit": record.get("counterfeit"),
+        "zz_accuracy": record.get("accuracy"),
+        "zz_company": record.get("company"),
+        "zz_beian": record.get("beian"),
+        "zz_ssl_subject_org": ssl_info.get("subject_org"),
     }
     return build_normalized_asset("zerozone", derived, record)
 

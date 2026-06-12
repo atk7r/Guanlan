@@ -22,12 +22,16 @@ This is a prompt-only Skill. It only reads a compact asset summary JSON and retu
       "confidence": 0.0,
       "tls": {},
       "status": "",
+      "reachability": "",
+      "cdn_bypass": {},
       "resolved_domains": [],
       "real_ips": []
     }
   ]
 }
 ```
+
+`reachability` (`confirmed`/`pending`/`low`) is a deterministic, read-only tier. `cdn_bypass` (optional) is the deterministic CDN/WAF origin-bypass outcome: `result` ∈ `matched` / `no_match` / `no_candidates`.
 
 Only use compact metadata. Do not request or require response bodies, secrets, cookies, tokens, request headers, or full raw collector payloads.
 
@@ -38,10 +42,10 @@ Only use compact metadata. Do not request or require response bodies, secrets, c
   "target": "",
   "organization": "",
   "categories": [
-    {"id": "auth", "name": "统一身份认证与登录", "is_high_value": true, "members": ["https://sso.example.edu"], "rationale": ""}
+    {"id": "auth", "name": "统一身份认证与登录", "members": ["https://sso.example.edu"], "rationale": ""}
   ],
   "assets": [
-    {"asset": "https://sso.example.edu", "category_id": "auth", "ownership": "core", "is_high_value": true, "confidence": 0.9, "reason": ""}
+    {"asset": "https://sso.example.edu", "category_id": "auth", "ownership": "core", "confidence": 0.9, "reason": "", "reachability_verdict": "likely_real"}
   ],
   "architecture": {
     "nodes": [
@@ -90,9 +94,10 @@ For IP assets, use `resolved_domains` as ownership and category evidence: if it 
 - `categories[].id` must be unique.
 - `assets[].category_id` must reference an existing category id.
 - `assets[].reason` should be a concise Chinese explanation of why the asset belongs to that category; report-agent displays this reason for pending assets.
+- `assets[].reachability_verdict` is OPTIONAL and orthogonal to the deterministic `reachability` tier. Set it ONLY for assets whose input `reachability` is `pending` or `low`; never for `confirmed`. Allowed values: `likely_real`, `likely_noise`, `needs_human`. Treat `cdn_bypass.result` of `no_match`/`no_candidates` (CDN/WAF origin unreachable) as a strong reason to lean `needs_human` (or `likely_real` for an important-looking service) and say so in `reason`. `needs_human` assets are listed for human final adjudication.
 - Every `architecture.edges[].from` and `architecture.edges[].to` must reference a declared `architecture.nodes[].id` or `asset:<asset>` where `<asset>` exists in output `assets`.
 - Use `sidestations` for third-party or side-station clues that should not be confused with core assets.
-- Prefer an architecture shape that is easy to read in Mermaid: one organization node at the top, category/group nodes below it, asset nodes under each category, third-party/side-station assets separated into their own group, and high-value assets marked with `is_high_value=true`.
+- Prefer an architecture shape that is easy to read in Mermaid: one organization node at the top, category/group nodes below it, asset nodes under each category, third-party/side-station assets separated into their own group. Do not rank or flag assets by value/importance.
 
 ## Self-check
 

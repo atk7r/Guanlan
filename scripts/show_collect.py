@@ -24,10 +24,6 @@ from typing import Any
 
 # Meaningful-title gate mirrors CLAUDE.md / learner._is_confirmed.
 _NOISE_TITLES = {"", "403 forbidden", "404 not found", "error", "没有找到站点"}
-_HIGH_VALUE_HINTS = (
-    "sso", "vpn", "admin", "管理", "后台", "登录", "login", "auth",
-    "统一身份", "统一认证", "门户", "portal", "oa", "邮件", "mail",
-)
 
 
 def _status(asset: dict[str, Any]) -> int | None:
@@ -50,19 +46,10 @@ def _is_confirmed(asset: dict[str, Any]) -> bool:
     return _has_alive_probe(asset) and _status(asset) in {200, 302, 401} and title not in _NOISE_TITLES
 
 
-def _is_high_value(asset: dict[str, Any]) -> bool:
-    meta = asset.get("metadata") or {}
-    text = " ".join(
-        [str(asset.get("asset") or ""), str(meta.get("title") or ""), str(meta.get("final_url") or "")]
-    ).lower()
-    return any(hint in text for hint in _HIGH_VALUE_HINTS)
-
-
 def summarize(data: dict[str, Any]) -> dict[str, Any]:
     assets = [a for a in (data.get("assets") or []) if isinstance(a, dict)]
     confirmed = [a for a in assets if _is_confirmed(a)]
     pending = [a for a in assets if not _is_confirmed(a)]
-    high_value = [a for a in confirmed if _is_high_value(a)]
     return {
         "target": data.get("target"),
         "mode": data.get("mode"),
@@ -71,7 +58,6 @@ def summarize(data: dict[str, Any]) -> dict[str, Any]:
         "asset_count": len(assets),
         "confirmed": confirmed,
         "pending_count": len(pending),
-        "high_value": high_value,
     }
 
 
@@ -100,11 +86,6 @@ def render(view: dict[str, Any]) -> str:
     lines.append(f"layers: confirmed={len(view['confirmed'])} pending/low={view['pending_count']}")
     lines.append(f"--- confirmed (alive_probe 200/302/401 + 有意义标题): {len(view['confirmed'])} ---")
     lines.extend(_row(a) for a in view["confirmed"])
-    lines.append(f"--- high-value entries (confirmed only): {len(view['high_value'])} ---")
-    if view["high_value"]:
-        lines.extend(_row(a) for a in view["high_value"])
-    else:
-        lines.append("  (none)")
     return "\n".join(lines)
 
 
@@ -122,9 +103,8 @@ def main(argv: list[str] | None = None) -> int:
     data = json.loads(path.read_text(encoding="utf-8"))
     view = summarize(data)
     if args.json:
-        printable = {k: v for k, v in view.items() if k not in {"confirmed", "high_value"}}
+        printable = {k: v for k, v in view.items() if k not in {"confirmed"}}
         printable["confirmed"] = [{"status": _status(a), "title": (a.get("metadata") or {}).get("title"), "asset": a.get("asset")} for a in view["confirmed"]]
-        printable["high_value"] = [a.get("asset") for a in view["high_value"]]
         print(json.dumps(printable, ensure_ascii=False, indent=2))
     else:
         print(render(view))

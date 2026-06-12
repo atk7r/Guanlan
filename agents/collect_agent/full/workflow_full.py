@@ -8,17 +8,20 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import logging
 import re
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, List
+from typing import Any, Dict, List
 
 from agents.collect_agent.asset_verification import query_tasks_only, verify_assets_async
 from osint_ai.ai.semantic_cleaner import clean_assets
 from osint_ai.collectors.dnsx import dnsx_available, resolve_dns
 from osint_ai.normalizers.bridge import normalize_legacy_assets
 from osint_ai.normalizers.cluster import cluster_assets
-from osint_ai.normalizers.wildcard import collapse_wildcards, prune_wildcard_noise
+from osint_ai.normalizers.wildcard import collapse_wildcards, merge_wildcard_clusters, prune_wildcard_noise
+from osint_ai.normalizers.vpn_fold import fold_vpn_tunnels
+from osint_ai.normalizers.zz_bridge import cross_reference_zerozone, split_org_scope_for_probe
 from osint_ai.ai.strategy_bridge import load_ai_strategy, validate_strategy_tasks
 from osint_ai.ai.strategy_generator import generate_tasks
 from agents.strategy_agent.strategy_library import build_tasks_from_template
@@ -31,6 +34,24 @@ from osint_ai.worker_pool import ExecutionSummary
 
 SCHEMA_VERSION = "1.0"
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
+
+logger = logging.getLogger(__name__)
+
+
+def _probe_assets_all(normalized_assets: list[Asset], max_assets: int) -> list[Asset]:
+    """探活前不再按字母序静默截断，所有唯一资产都进探活（每个资产都测试到）。
+
+    `max_assets` 降级为可观测告警阈值：资产数超过它只告警、不丢资产，避免字母序靠后的
+    高价值资产（vpn/www/zs 等）在探活前被砍掉。泛解析噪音已由 prune_wildcard_noise 在
+    上游剪除，此处不需要再用截断兜底防爆。
+    """
+    if max_assets and len(normalized_assets) > max_assets:
+        logger.warning(
+            "归一资产 %d 超过 max_assets %d：已全部进入探活（不再字母序截断）；如需限制请收紧策略而非依赖截断",
+            len(normalized_assets),
+            max_assets,
+        )
+    return normalized_assets
 
 
 def run_collect_pipeline(args: argparse.Namespace, environment_summary: dict[str, Any], *, mode: str) -> dict[str, Any]:
@@ -45,16 +66,57 @@ def run_collect_pipeline(args: argparse.Namespace, environment_summary: dict[str
     tasks = _load_tasks(args, target)
     query_tasks = query_tasks_only(tasks)
     roots = _roots_from_tasks(tasks, target)
-    memory_writer = MemoryResultWriter()
-    errors = ErrorRecorder()
     settings = Settings.from_mode(mode)
-    summary = asyncio.run(_dispatch_query_phases(query_tasks, settings=settings, writer=memory_writer, errors=errors))
-    normalized_assets = normalize_legacy_assets(memory_writer.assets)
+    errors = ErrorRecorder()
+
+    # --- 零阶段：分离组织关联型查询，不与 domain/cert scope 主采集混池 ---
+    # ZeroZone(威胁情报) 整体分离；FOFA/Quake/Hunter 的纯 org/icp scope 查询也分离（易带回旁站）。
+    zz_tasks = [t for t in query_tasks if str(t.get("collector") or "").lower() == "zerozone"]
+    non_zz_tasks = [t for t in query_tasks if str(t.get("collector") or "").lower() != "zerozone"]
+    org_tasks = [t for t in non_zz_tasks if _is_org_scope_query(t.get("query"))]
+    primary_tasks = [t for t in non_zz_tasks if not _is_org_scope_query(t.get("query"))]
+
+    target_org = getattr(args, "target_org", None) or getattr(args, "organization", None)
+
+    # --- 第一阶段：FOFA/Quake/Hunter 主采集（domain/cert/title 等强 scope）---
+    primary_writer = MemoryResultWriter()
+    primary_summary = asyncio.run(
+        _dispatch_query_phases(primary_tasks, settings=settings, writer=primary_writer, errors=errors)
+    )
+    normalized_assets = normalize_legacy_assets(primary_writer.assets)
     wildcard_resolver = (lambda hosts: resolve_dns(hosts, timeout=settings.timeout)) if dnsx_available() else None
     normalized_assets, pre_pruned = prune_wildcard_noise(
         normalized_assets, target, roots=roots, resolve_fn=wildcard_resolver
     )
-    probe_assets = normalized_assets[: settings.max_assets]
+
+    # --- 组织 scope 查询：探活前分流。likely_target/org_match/supplementary 并入主探活
+    #     （每个真实资产都测试到），仅 cross_org_candidate 隔离不探活（防旁站污染主池）---
+    org_scope_candidates: List[Dict[str, Any]] = []
+    org_keep: List[Asset] = []
+    org_success = org_failed = org_skipped = 0
+    if org_tasks:
+        org_writer = MemoryResultWriter()
+        org_summary = asyncio.run(
+            _dispatch_query_phases(org_tasks, settings=settings, writer=org_writer, errors=errors)
+        )
+        org_success, org_failed, org_skipped = (
+            org_summary.success_tasks, org_summary.failed_tasks, org_summary.skipped_tasks
+        )
+        if org_writer.assets:
+            org_normalized = normalize_legacy_assets(org_writer.assets)
+            org_keep, org_scope_candidates = split_org_scope_for_probe(
+                org_normalized, normalized_assets, target=target, target_org=target_org
+            )
+            # org 并入资产同样过探活前泛解析剪枝（防 org= 偶发带回的合成噪音子域进探活）
+            if org_keep:
+                org_keep, org_pre_pruned = prune_wildcard_noise(
+                    org_keep, target, roots=roots, resolve_fn=wildcard_resolver
+                )
+                pre_pruned = merge_wildcard_clusters(pre_pruned, org_pre_pruned)
+
+    # 探活：主采集 + org 非旁站资产（每个唯一资产都进探活验证）
+    probe_input = normalize_legacy_assets([*normalized_assets, *org_keep]) if org_keep else normalized_assets
+    probe_assets = _probe_assets_all(probe_input, settings.max_assets)
     verification_assets, verification_summary = asyncio.run(verify_assets_async(probe_assets, settings))
 
     current_assets: List[Asset] = clean_assets(normalize_legacy_assets([*probe_assets, *verification_assets]))
@@ -62,7 +124,29 @@ def run_collect_pipeline(args: argparse.Namespace, environment_summary: dict[str
     current_assets, wildcard_clusters = collapse_wildcards(
         current_assets, target, roots=roots, resolve_fn=wildcard_resolver, pre_pruned=pre_pruned
     )
+    # VPN/零信任网关反代隧道折叠:同 vpn 后缀 + 同网关 IP 聚集的隧道子域收敛为「网关 + N 条隧道」
+    current_assets, vpn_clusters = fold_vpn_tunnels(current_assets, target, roots=roots)
     normalized_list = normalize_legacy_assets(current_assets)
+
+    # --- 第二阶段：ZeroZone 威胁情报（独立处理，不混入主资产池）---
+    zerozone_candidates: List[Dict[str, Any]] = []
+    zz_success = zz_failed = zz_skipped = 0
+    if zz_tasks:
+        zz_writer = MemoryResultWriter()
+        zz_summary = asyncio.run(
+            _dispatch_query_phases(zz_tasks, settings=settings, writer=zz_writer, errors=errors)
+        )
+        zz_success = zz_summary.success_tasks
+        zz_failed = zz_summary.failed_tasks
+        zz_skipped = zz_summary.skipped_tasks
+        if zz_writer.assets:
+            zz_normalized = normalize_legacy_assets(zz_writer.assets)
+            zerozone_candidates = cross_reference_zerozone(
+                zz_normalized,
+                current_assets,
+                target=target,
+                target_org=target_org,
+            )
 
     finished_at = _utc_now()
     payload = _base_payload(target, mode, created_at=started_at) | {
@@ -74,6 +158,9 @@ def run_collect_pipeline(args: argparse.Namespace, environment_summary: dict[str
         "normalized_assets": [asset.to_dict() for asset in normalized_list],
         "asset_clusters": cluster_assets(normalized_list, target),
         "wildcard_clusters": wildcard_clusters,
+        "vpn_clusters": vpn_clusters,
+        "zerozone_candidates": zerozone_candidates,
+        "org_scope_candidates": org_scope_candidates,
         "errors": [record.__dict__ for record in errors.records],
         "summary": {
             "status": "ok",
@@ -82,9 +169,9 @@ def run_collect_pipeline(args: argparse.Namespace, environment_summary: dict[str
             "asset_count": len(current_assets),
             "error_count": errors.failed_count,
             "skipped_count": errors.skipped_count,
-            "success_tasks": summary.success_tasks,
-            "failed_tasks": summary.failed_tasks,
-            "skipped_tasks": summary.skipped_tasks,
+            "success_tasks": primary_summary.success_tasks + zz_success + org_success,
+            "failed_tasks": primary_summary.failed_tasks + zz_failed + org_failed,
+            "skipped_tasks": primary_summary.skipped_tasks + zz_skipped + org_skipped,
             "verification_summary": verification_summary,
         },
     }
@@ -99,11 +186,28 @@ def run_full_workflow(args: argparse.Namespace, environment_summary: dict[str, A
 
 
 def _prepare_probe_assets(assets: list[Asset], max_assets: int) -> list[Asset]:
-    """Normalize platform hits, merge by canonical_key, then cap unique assets before probing.
+    """归一 + 按 canonical_key 合并，返回全部唯一资产（不再按字母序截断）。
 
-    full workflow 已内联(归一→剪枝→截断);此函数仍供 dev workflow 复用。
+    探活前不丢资产：每个唯一资产都进探活。`max_assets` 仅作告警阈值，超限只告警不截断，
+    避免字母序靠后的高价值资产被砍。full workflow 已内联此逻辑（见 _probe_assets_all）。
     """
-    return normalize_legacy_assets(assets)[:max_assets]
+    return _probe_assets_all(normalize_legacy_assets(assets), max_assets)
+
+
+# 组织字段（org/icp/company/as_org），命中其一即为组织关联线索
+_ORG_FIELD_RE = re.compile(r"\b(org|icp|company|as_org)\s*[:=]=?", re.IGNORECASE)
+# 强 scope 字段（domain/host/cert/ip），含其一说明查询已被目标域/证书/IP 约束，不算纯组织 scope
+_SCOPE_FIELD_RE = re.compile(r"\b(domain|host|cert|ip)\s*[:=]=?", re.IGNORECASE)
+
+
+def _is_org_scope_query(query: object) -> bool:
+    """判定是否为「纯组织 scope 查询」：含 org/icp/company 字段且无 domain/host/cert/ip 约束。
+
+    纯组织 scope（如 FOFA `org="成都理工大学"`）靠组织名召回，易带回旁站，需分离交叉验证；
+    `domain="x" && org="y"` 这类有强 scope 约束的组合查询是安全的，留在主采集。
+    """
+    text = str(query or "")
+    return bool(_ORG_FIELD_RE.search(text)) and not _SCOPE_FIELD_RE.search(text)
 
 
 async def _dispatch_query_phases(

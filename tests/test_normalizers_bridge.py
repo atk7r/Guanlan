@@ -147,6 +147,49 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(len(out), 1)
         self.assertEqual(set(out[0].tags) & {"WAF", "cdn"}, {"WAF", "cdn"})
 
+    def test_verification_process_metadata_survives_rebuild(self):
+        # _mark_attempted 写到原始资产上的探活过程元数据不在平台 record 里，重建分支必须随
+        # reachability 一起按 canonical_key 回填，否则 report 原因分析 / MCP 计数 / learning 探活计数全失效。
+        asset = Asset(
+            asset="https://svc.edu", asset_type="url", source="fofa",
+            raw={"source_record": {"host": "https://svc.edu", "ip": "1.1.1.1",
+                                   "port": "443", "title": "门户"}},
+            metadata={
+                "status_code": 200,
+                "alive_probe_attempted": True,
+                "alive_probe_reachable": False,
+                "alive_probe_targets": ["https://svc.edu", "http://svc.edu"],
+                "dns_lookup_attempted": True,
+                "real_ip_attempted": True,
+                "unreachable_reason": "timeout",
+                "unreachable_detail": "connect timeout",
+                "cdn_bypass": {"fronted": True, "result": "no_candidates", "candidates_tried": 0, "attempted": False},
+            },
+        )
+        out = normalize_legacy_assets([asset])
+        self.assertEqual(len(out), 1)
+        m = out[0].metadata
+        self.assertIs(m.get("alive_probe_attempted"), True)
+        self.assertIs(m.get("alive_probe_reachable"), False)  # False 是有效值，不能当缺失丢弃
+        self.assertEqual(m.get("alive_probe_targets"), ["https://svc.edu", "http://svc.edu"])
+        self.assertEqual(m.get("unreachable_reason"), "timeout")
+        self.assertEqual(m.get("cdn_bypass", {}).get("result"), "no_candidates")  # dict 型过程证据也随重建存活
+        # 幂等：saved -> report 再归一仍保留（report 走 assets_for_report 二次归一）
+        twice = normalize_legacy_assets(out)
+        self.assertIs(twice[0].metadata.get("alive_probe_attempted"), True)
+        self.assertEqual(twice[0].metadata.get("unreachable_reason"), "timeout")
+
+    def test_reachable_asset_has_no_stale_unreachable_reason(self):
+        # 可达资产（_mark_attempted 已 pop unreachable_reason）回填后不得凭空出现 unreachable_reason
+        asset = Asset(
+            asset="https://ok.edu", asset_type="url", source="fofa",
+            raw={"source_record": {"host": "https://ok.edu", "title": "门户"}},
+            metadata={"alive_probe_attempted": True, "alive_probe_reachable": True},
+        )
+        out = normalize_legacy_assets([asset])
+        self.assertIs(out[0].metadata.get("alive_probe_reachable"), True)
+        self.assertNotIn("unreachable_reason", out[0].metadata)
+
     def test_normalize_is_idempotent(self):
         # 关键红线：归一必须幂等，再归一一次不得丢 WAF 标签或改变可达性分层
         asset = Asset(

@@ -32,8 +32,13 @@ def _union(target: List[Any], values: Any) -> None:
             target.append(item)
 
 
+# 展示形态偏好（确定性选代表，非可靠性权重）：domain 最简洁优先，其次 url、ip
+_ASSET_TYPE_ORDER = {"domain": 0, "url": 1, "ip": 2, "service": 3, "unknown": 4}
+
+
 def _merge_group(key: str, group: List[Asset]) -> Asset:
-    primary = max(group, key=lambda a: a.confidence)
+    # 取消按 confidence 主观权重选代表，改确定性：展示形态偏好 + asset 字母序（可复现）
+    primary = min(group, key=lambda a: (_ASSET_TYPE_ORDER.get(a.asset_type, 9), str(a.asset)))
     set_acc: Dict[str, List[Any]] = {field: [] for field in SET_FIELDS}
     scalar_acc: Dict[str, Dict[Any, List[str]]] = {}
     sources: List[str] = []

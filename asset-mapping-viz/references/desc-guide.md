@@ -7,9 +7,9 @@ Generate `desc` as a very short identity label.
 - Length: 4 to 8 Chinese characters when possible.
 - Say what the asset is, not how to attack it.
 - Do not include risk words such as sensitive, vulnerable, breakthrough, exploit, weak password, high-risk, or priority.
-- Let `status` express risk or priority; let `desc` express identity.
+- Let `status` express reachability only; let `desc` express identity. Do not rank assets by value/importance.
 - Infer purpose from domain, path, port, title, known keywords, and category.
-- Do not use ownership labels such as `本校资产`, `本单位资产`, `第三方旁站`, or `非本校` as `desc` for high-value assets. Ownership is shown by the high-value list group; `desc` should show the system kind, such as `VPN入口`, `统一登录`, `邮件系统`, or `真实IP`.
+- Do not use ownership labels such as `本校资产`, `本单位资产`, `第三方旁站`, or `非本校` as `desc`. Ownership is shown by data placement (`categories` vs `thirdParty.assets`); `desc` should show the system kind, such as `VPN入口`, `统一登录`, `邮件系统`, or `真实IP`.
 - If the domain/title has no obvious keyword, infer the most likely system kind from surrounding evidence, category, port, page title, source tags, and organization context. Use a neutral identity label when unsure.
 
 ## Examples
@@ -36,20 +36,9 @@ Generate `desc` as a very short identity label.
 - Unknown IP: `基础设施`
 - Unknown third-party/noise: `疑似旁站`
 
-## High-Value List Labels
+## Ownership and Kind
 
-The HTML template groups high-value assets by ownership first:
+Ownership is expressed by data placement (`categories` = target-owned, `thirdParty.assets` = third-party/sidestation), never inside `desc`. `desc` always carries the system kind. Good / bad examples:
 
-- 本校/本单位资产
-- 第三方/旁站·非本单位
-
-Inside each group, the text after the asset should be the kind label from `desc`, not the ownership label. Good examples:
-
-- `https://vpn.example.edu.cn（VPN入口）`
-- `https://auth.example.edu.cn（统一登录）`
-- `203.0.113.10（真实IP）`
-
-Bad examples:
-
-- `https://vpn.example.edu.cn（本校资产）`
-- `https://side.example.net（第三方旁站）`
+- Good: `https://vpn.example.edu.cn` with `desc` = `VPN入口`
+- Bad: `https://vpn.example.edu.cn` with `desc` = `本校资产`

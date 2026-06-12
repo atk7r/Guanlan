@@ -77,10 +77,12 @@ class AssetMapRendererTests(unittest.TestCase):
 
         self.assertIn("const data =", text)
         self.assertIn("X University", text)
-        self.assertIn("高价值资产（优先级：高）", text)
-        # 图例已改为可达性三层，与 report.md 同源；不再有 high/risk 等业务态混入状态。
-        self.assertIn("高价值/需重点关注", text)
-        self.assertIn("认证、VPN、管理后台、财务、邮件、管理端口、真实IP 等含敏感信息或管理功能的资产", text)
+        # 已取消高/低价值划分：不再渲染高价值清单 / ⭐ / highValue 字段
+        self.assertNotIn("高价值资产（优先级：高）", text)
+        self.assertNotIn("高价值/需重点关注", text)
+        self.assertNotIn('"highValue"', text)
+        self.assertNotIn("⭐", text)
+        # 图例为可达性三层，与 report.md 同源
         self.assertIn("已确认可达", text)
         self.assertIn("待验证", text)
         self.assertIn("低质量", text)
@@ -88,11 +90,8 @@ class AssetMapRendererTests(unittest.TestCase):
         self.assertNotIn("当前不可达", text)
         self.assertNotIn("弱口令", text)
         self.assertNotIn("高风险/需优先排查", text)
-        # 业务高价值拆为独立字段，auth.x.edu.cn 经 fofa 单源应为待验证(pending)且高价值。
-        self.assertIn('"highValue": true', text)
         self.assertIn('"status": "pending"', text)
         self.assertIn("第三方/旁站·非本校", text)
-        self.assertIn("本校/本单位资产", text)
         self.assertIn('"desc": "SSO"', text)
         self.assertIn("https://auth.x.edu.cn", text)
         self.assertIn('"realIps": [', text)

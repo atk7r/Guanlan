@@ -71,9 +71,11 @@ def clean_assets(assets: Iterable[Asset]) -> list[Asset]:
             tags.add("WAF")
             if vendor:
                 tags.add(f"{vendor}WAF")
+            asset.metadata["waf_detected"] = True
+            asset.metadata["waf_vendor"] = vendor
         asset.tags = sorted(tags)
-        asset.confidence = asset_quality_score(asset)
-        if asset.confidence < 0.40:
+        # 确定性低质量/待验证打标（取消 asset_quality_score 主观评分驱动；标签由确定性信号决定）
+        if _is_low_quality(asset, is_waf, tls_error):
             if is_waf:
                 asset.tags = sorted((set(asset.tags) - {"噪音资产"}) | {"WAF", "待验证"})
             else:
@@ -84,72 +86,24 @@ def clean_assets(assets: Iterable[Asset]) -> list[Asset]:
     return cleaned
 
 
-def asset_quality_score(asset: Asset) -> float:
-    """根据来源、状态码、标题、TLS、WAF 和交叉验证信号计算 0~1 质量分。"""
-    score = float(asset.confidence or 0.5)
+def _is_low_quality(asset: Asset, is_waf: bool, tls_error: str | None) -> bool:
+    """确定性低质量判定（替代 asset_quality_score 的 confidence<0.40 噪音驱动）。
+
+    只认确定性信号——证书 SAN 不匹配、404、非 WAF 的 403、明显错误页——不再用主观评分。
+    WAF 拦截不算噪音（留待验证）。判定口径与 report 的 _asset_layer 一致。
+    """
     metadata = asset.metadata or {}
     status_code = _status_int(metadata.get("status_code"))
     title = clean_text(metadata.get("title"))
-    server = clean_text(metadata.get("server"))
-    redirect_chain = metadata.get("redirect_chain") or []
-    sources = _source_set(asset)
-    is_waf, vendor = _detect_waf(asset)
-    tls_error = _tls_error(asset)
-
-    if asset.source == "alive_probe" and status_code and 200 <= status_code < 400:
-        score += 0.30
-    if asset.asset.startswith("https://") or metadata.get("tls", {}).get("https"):
-        score += 0.10
-    if title and _has_meaningful_title(title):
-        score += 0.10
-    if metadata.get("favicon_hash"):
-        score += 0.05
-    if server:
-        score += 0.05
-
-    if sources >= {"fofa", "quake"}:
-        score += 0.15
-    if _has_third_party_source(sources) and "alive_probe" in sources:
-        score += 0.20
-    if asset.source in {"fofa", "quake", "zerozone", "hunter"} and len(sources) == 1:
-        score -= 0.15
-
     if tls_error == "san_mismatch":
-        score -= 0.50
-    elif tls_error == "expired":
-        score -= 0.30
-    elif tls_error == "self_signed":
-        score -= 0.20
-
-    if status_code == 403:
-        score -= 0.10 if is_waf else 0.30
+        return True
     if status_code == 404:
-        score -= 0.50
-    if not title and asset.asset_type == "url":
-        score -= 0.20
-    if metadata.get("probable_cdn") or "CDN" in asset.tags:
-        score -= 0.20
-    if isinstance(redirect_chain, list) and len(redirect_chain) > 5:
-        score -= 0.10
+        return True
+    if status_code == 403 and not is_waf:
+        return True
     if not is_waf and _looks_invalid(asset, title, status_code):
-        score -= 0.40
-
-    if asset.source == "alive_probe":
-        score = max(score, 0.90 if status_code and 200 <= status_code < 400 else 0.45)
-    if asset.source == "quake":
-        score = min(score, 0.70)
-        if not is_waf and (status_code in {403, 404} or not title):
-            score = min(score, 0.39)
-    if asset.source in {"zerozone", "hunter"} and len(sources) == 1:
-        score = min(score, 0.69)
-    if tls_error == "san_mismatch":
-        score = min(score, 0.50)
-
-    if is_waf:
-        asset.metadata["waf_detected"] = True
-        asset.metadata["waf_vendor"] = vendor
-
-    return max(0.0, min(1.0, score))
+        return True
+    return False
 
 
 def canonical_asset(asset: Asset) -> str:
@@ -216,10 +170,6 @@ def _source_set(asset: Asset) -> set[str]:
     return sources
 
 
-def _has_third_party_source(sources: set[str]) -> bool:
-    return bool(sources & {"fofa", "quake"})
-
-
 def _needs_verification(asset: Asset) -> bool:
     sources = _source_set(asset)
     is_waf, _ = _detect_waf(asset)
@@ -235,13 +185,6 @@ def _status_int(value: object) -> int | None:
         return int(value) if value is not None and value != "" else None
     except (TypeError, ValueError):
         return None
-
-
-def _has_meaningful_title(title: str) -> bool:
-    lowered = title.lower()
-    if lowered in {"403 forbidden", "404 not found", "error", "forbidden", "not found"}:
-        return False
-    return len(title) >= 2
 
 
 def _looks_invalid(asset: Asset, title: str, status_code: int | None) -> bool:

@@ -169,7 +169,6 @@
       overflow-wrap: anywhere;
     }
     .asset-ok { border-color: #22c55e; background: #f0fdf4; }
-    .asset-high { border-color: #f59e0b; background: #fffbeb; }
     .asset-risk { border-color: #ef4444; background: #fff1f2; }
     .asset-noise { border-color: #9ca3af; background: #f8fafc; color: #475569; }
     .third-party {
@@ -191,7 +190,7 @@
     }
     .bottom-grid {
       display: grid;
-      grid-template-columns: 1.15fr .95fr 1fr;
+      grid-template-columns: 1.1fr 1fr;
       gap: 20px;
       margin-top: 32px;
       align-items: stretch;
@@ -210,7 +209,7 @@
       border-bottom: 1px solid #cbd5e1;
       background: linear-gradient(180deg, rgba(239, 246, 255, .85), rgba(255, 255, 255, .7));
     }
-    .legend-list, .high-list, .note-list {
+    .legend-list, .note-list {
       padding: 12px 18px 16px;
       margin: 0;
     }
@@ -226,35 +225,6 @@
     .legend-row:last-child { border-bottom: 0; }
     .legend-name { font-weight: 800; color: #111827; }
     .legend-desc { color: #334155; line-height: 1.45; }
-    .high-list {
-      display: flex;
-      flex-direction: column;
-      gap: 7px;
-    }
-    .high-group-title {
-      margin: 4px 0 2px;
-      padding: 6px 8px;
-      border-left: 4px solid #102f63;
-      border-radius: 4px;
-      background: #eff6ff;
-      color: #102f63;
-      font-size: 13px;
-      font-weight: 800;
-    }
-    .high-entry {
-      display: grid;
-      grid-template-columns: 24px minmax(0, 1fr);
-      gap: 7px;
-      align-items: start;
-      padding: 7px 9px;
-      border: 1px solid #f59e0b;
-      border-radius: 6px;
-      background: #fffbeb;
-      color: #111827;
-      font-size: 13px;
-      overflow-wrap: anywhere;
-    }
-    .empty-high { color: var(--muted); font-size: 14px; }
     .note-list {
       padding-left: 34px;
       color: #1f2937;
@@ -299,7 +269,7 @@
           "color": "yellow",
           "icon": "🔐",
           "assets": [
-            { "value": "https://auth.example.edu.cn", "status": "high", "desc": "统一登录" },
+            { "value": "https://auth.example.edu.cn", "status": "ok", "desc": "统一登录" },
             { "value": "https://sso.example.edu.cn", "status": "risk", "desc": "身份认证" }
           ]
         },
@@ -309,7 +279,7 @@
           "icon": "🎓",
           "assets": [
             { "value": "https://zs.example.edu.cn", "status": "ok", "desc": "招生入口" },
-            { "value": "https://jwc.example.edu.cn", "status": "high", "desc": "教务系统" },
+            { "value": "https://jwc.example.edu.cn", "status": "ok", "desc": "教务系统" },
             { "value": "https://cs.example.edu.cn", "status": "ok", "desc": "院系站点" }
           ]
         },
@@ -318,7 +288,7 @@
           "color": "orange",
           "icon": "🛡️",
           "assets": [
-            { "value": "https://vpn.example.edu.cn", "status": "high", "desc": "VPN入口" },
+            { "value": "https://vpn.example.edu.cn", "status": "ok", "desc": "VPN入口" },
             { "value": "https://webvpn.example.edu.cn", "status": "risk", "desc": "远程接入" }
           ]
         },
@@ -327,8 +297,8 @@
           "color": "purple",
           "icon": "💼",
           "assets": [
-            { "value": "https://mail.example.edu.cn", "status": "high", "desc": "邮件系统" },
-            { "value": "https://oa.example.edu.cn", "status": "high", "desc": "办公系统" }
+            { "value": "https://mail.example.edu.cn", "status": "ok", "desc": "邮件系统" },
+            { "value": "https://oa.example.edu.cn", "status": "ok", "desc": "办公系统" }
           ]
         },
         {
@@ -336,8 +306,8 @@
           "color": "cyan",
           "icon": "🗄️",
           "assets": [
-            { "value": "203.0.113.10", "status": "high", "desc": "真实IP" },
-            { "value": "203.0.113.10:8443", "status": "high", "desc": "管理端口" },
+            { "value": "203.0.113.10", "status": "ok", "desc": "真实IP" },
+            { "value": "203.0.113.10:8443", "status": "ok", "desc": "管理端口" },
             { "value": "203.0.113.21", "status": "risk", "desc": "基础设施" }
           ]
         }
@@ -351,7 +321,6 @@
       },
       "notes": [
         "本图基于已知资产分类整理，便于安全评估与渗透测试。",
-        "建议优先复核高价值资产中的系统与端口。",
         "第三方/旁站不默认归属目标，建议排除或单独验证。"
       ]
     };
@@ -373,10 +342,6 @@
         <div class="legend-list" id="legendList"></div>
       </div>
       <div class="info-box">
-        <div class="info-title" style="color:#dc2626;">高价值资产（优先级：高）</div>
-        <div class="high-list" id="highList"></div>
-      </div>
-      <div class="info-box">
         <div class="info-title">整体说明</div>
         <ul class="note-list" id="noteList"></ul>
       </div>
@@ -385,7 +350,6 @@
 
   <script>
     const statusMeta = {
-      high: { icon: "⭐", name: "高价值/需重点关注", desc: "认证、VPN、管理后台、财务、邮件、管理端口、真实IP 等含敏感信息或管理功能的资产", className: "asset-high" },
       ok: { icon: "✅", name: "确认可访问（低风险）", desc: "正常公开站点（官网、院系、常规业务）", className: "asset-ok" },
       risk: { icon: "⛔", name: "当前不可达", desc: "探测超时、连接失败、关闭的资产", className: "asset-risk" },
       noise: { icon: "⊝", name: "噪音/误报", desc: "非目标资产、旁站、疑似误报", className: "asset-noise" }
@@ -474,76 +438,6 @@
       });
     }
 
-    const kindOrder = ["SSO", "统一登录", "VPN", "远程接入", "管理后台", "管理端口", "OA", "财务", "人事", "ERP", "CRM", "邮件", "真实IP", "基础设施", "业务系统", "公开站点"];
-
-    function assetKind(asset, categoryTitle) {
-      const text = `${asset.value || ""} ${asset.desc || ""} ${categoryTitle || ""}`.toLowerCase();
-      if (/(sso|cas|auth|login|passport|idp|统一|认证|登录)/.test(text)) return "SSO";
-      if (/(vpn|webvpn|sslvpn|remote|远程)/.test(text)) return "VPN";
-      if (/(admin|manage|console|backend|后台|管理)/.test(text)) return "管理后台";
-      if (/(oa|office|办公)/.test(text)) return "OA";
-      if (/(finance|pay|财务|支付)/.test(text)) return "财务";
-      if (/(hr|人事)/.test(text)) return "人事";
-      if (/(erp)/.test(text)) return "ERP";
-      if (/(crm)/.test(text)) return "CRM";
-      if (/(mail|mx|exchange|owa|pmail|邮件)/.test(text)) return "邮件";
-      if (/^https?:\/\/\d{1,3}(\.\d{1,3}){3}(:\d+)?/.test(asset.value || "") || /^\d{1,3}(\.\d{1,3}){3}(:\d+)?$/.test(asset.value || "")) return (asset.value || "").includes(":") ? "管理端口" : "真实IP";
-      if (/(infra|gateway|基础设施|网关)/.test(text)) return "基础设施";
-      return asset.desc || categoryTitle || "业务系统";
-    }
-
-    function kindRank(kind) {
-      const index = kindOrder.indexOf(kind);
-      return index === -1 ? kindOrder.length : index;
-    }
-
-    function highValueGroups() {
-      const local = (data.categories || []).flatMap((category) =>
-        (category.assets || [])
-          .filter((asset) => asset.status === "high")
-          .map((asset) => ({
-            ...asset,
-            group: "本校/本单位资产",
-            category: category.title || "未命名分类",
-            kind: assetKind(asset, category.title || "")
-          }))
-      );
-      const thirdPartyAssets = data.thirdParty && data.thirdParty.assets ? data.thirdParty.assets : [];
-      const thirdParty = thirdPartyAssets
-        .filter((asset) => asset.status === "high")
-        .map((asset) => ({
-          ...asset,
-          group: data.thirdParty.title || "第三方/旁站·非本单位",
-          category: data.thirdParty.title || "第三方/旁站",
-          kind: assetKind(asset, data.thirdParty.title || "")
-        }));
-      const sorter = (left, right) => kindRank(left.kind) - kindRank(right.kind) || String(left.value || "").localeCompare(String(right.value || ""));
-      return [
-        { title: "本校/本单位资产", assets: local.sort(sorter) },
-        { title: data.thirdParty && data.thirdParty.title ? data.thirdParty.title : "第三方/旁站·非本单位", assets: thirdParty.sort(sorter) }
-      ];
-    }
-
-    function renderHighList() {
-      const highList = document.getElementById("highList");
-      highList.innerHTML = "";
-      const groups = highValueGroups().filter((group) => group.assets.length);
-      if (!groups.length) {
-        highList.appendChild(el("div", "empty-high", "暂无高价值资产。"));
-        return;
-      }
-      groups.forEach((group) => {
-        highList.appendChild(el("div", "high-group-title", group.title));
-        group.assets.forEach((asset) => {
-          const row = el("div", "high-entry");
-          row.appendChild(el("span", "status-icon", "⭐"));
-          const realIp = asset.realIps && asset.realIps.length ? ` 真实IP: ${asset.realIps.join(", ")}` : "";
-          row.appendChild(el("span", "asset-value", `${asset.value}（${asset.kind}）${realIp}`));
-          highList.appendChild(row);
-        });
-      });
-    }
-
     function renderNotes() {
       const notes = document.getElementById("noteList");
       notes.innerHTML = "";
@@ -556,7 +450,6 @@
       renderCategories();
       renderThirdParty();
       renderLegend();
-      renderHighList();
       renderNotes();
     }
 

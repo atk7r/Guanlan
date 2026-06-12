@@ -1,11 +1,8 @@
 # Status Rules
 
-Use exactly these four statuses. Do not invent new status values.
+Use exactly these three statuses. Do not invent new status values. Status reflects reachability only — do NOT encode asset value/importance into status (high/low value division has been removed; present all assets evenly).
 
 ## Status Values
-
-- `high` ⭐ yellow: high value / needs attention.
-  Use for authentication, VPN, management backend, finance, mail, management ports, real IP, IP:port services, and assets that may contain sensitive information or management functions.
 
 - `ok` ✅ green: confirmed accessible / low risk.
   Use for normal public websites such as official portal, department sites, common business pages, product pages, and public service pages.
@@ -20,13 +17,12 @@ Use exactly these four statuses. Do not invent new status values.
 
 1. If the asset is non-target, third-party, shared-IP sidestation, or obvious false positive, assign `noise`.
 2. Else if current probe evidence says timeout, failed, closed, refused, or unreachable, assign `risk`.
-3. Else if the asset is authentication, VPN, management, finance, mail, real IP, IP range, or management port, assign `high`.
-4. Else assign `ok`.
+3. Else assign `ok`.
 
 ## Notes
 
 - Status is a report visualization label, not an exploitability claim.
 - Do not mark an asset `ok` merely because it appears in a search engine result; use `ok` for normal public assets that are believed accessible.
-- Use `high` for assets worth priority review even if they are normal business systems.
+- Do not rank or flag assets by value/importance; authentication/VPN/management/mail are business kinds (encode them in `desc`), not a higher status tier.
 - Keep `noise` assets visually separated in `thirdParty.assets` when possible.
-- The high-value list groups assets by ownership first: target-owned assets from `categories`, and third-party or sidestation assets from `thirdParty.assets`. Do not encode ownership in `desc`; encode the system kind there.
+- Do not encode ownership in `desc`; encode the system kind there.

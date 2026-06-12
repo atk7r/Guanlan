@@ -71,6 +71,19 @@ class AssetClassificationValidationTests(unittest.TestCase):
         errors = validate_asset_classification(payload)
         self.assertTrue(any("references unknown" in error for error in errors))
 
+    def test_reachability_verdict_optional_and_enum(self) -> None:
+        payload = _valid_classification()
+        # 缺省合法
+        self.assertEqual(validate_asset_classification(payload), [])
+        # 合法枚举值通过
+        for verdict in ("likely_real", "likely_noise", "needs_human"):
+            payload["assets"][0]["reachability_verdict"] = verdict
+            self.assertEqual(validate_asset_classification(payload), [])
+        # 非法值被拦
+        payload["assets"][0]["reachability_verdict"] = "reachable"
+        errors = validate_asset_classification(payload)
+        self.assertTrue(any("reachability_verdict" in error for error in errors))
+
     def test_forbidden_field_fails_recursively(self) -> None:
         payload = _valid_classification()
         payload["assets"][0]["token"] = "secret"

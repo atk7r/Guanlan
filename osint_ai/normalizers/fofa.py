@@ -12,7 +12,15 @@ from osint_ai.normalizers.base import build_normalized_asset
 from osint_ai.schemas import Asset
 
 
-FOFA_DEFAULT_FIELDS = ["host", "ip", "port", "protocol", "title", "server"]
+# 与 collectors/fofa.py 的 _FOFA_FIELDS 对齐（主链路走 source_record，本兜底仅用于
+# 直接传二维数组 + fields 的旧调用路径）。
+FOFA_DEFAULT_FIELDS = [
+    "host", "ip", "port", "protocol", "domain",
+    "title", "server", "product", "product_category", "version",
+    "icp", "as_organization", "as_number",
+    "cname", "cname_domain", "certs_subject_cn", "icon_hash",
+    "country_name", "region", "city", "os", "lastupdatetime",
+]
 
 
 def _uniq(items: List[Any]) -> List[Any]:

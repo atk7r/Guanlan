@@ -285,6 +285,9 @@ def validate_target_profile(profile: Any) -> list[str]:
 # asset_classification -> report semantic classification
 # ---------------------------------------------------------------------------
 _OWNERSHIP_VALUES = {"core", "secondary", "third_party", "unrelated"}
+# 探测判不了时 AI 在待验证/低质量桶给的正交语义研判（不改确定性可达性分层）：
+# likely_real=疑似真实可达服务 / likely_noise=疑似噪音 / needs_human=AI 也拿不准，待人工终裁
+_REACHABILITY_VERDICTS = {"likely_real", "likely_noise", "needs_human"}
 
 
 def validate_asset_classification(classification: Any) -> list[str]:
@@ -329,8 +332,6 @@ def validate_asset_classification(classification: Any) -> list[str]:
             category_ids.add(cid)
         if "name" in category and not isinstance(category.get("name"), str):
             errors.append(f"{label}.name must be a string")
-        if "is_high_value" in category and not isinstance(category.get("is_high_value"), bool):
-            errors.append(f"{label}.is_high_value must be a boolean")
         if "members" in category and not isinstance(category.get("members"), list):
             errors.append(f"{label}.members must be an array")
         if "rationale" in category and not isinstance(category.get("rationale"), str):
@@ -355,14 +356,15 @@ def validate_asset_classification(classification: Any) -> list[str]:
         ownership = asset.get("ownership")
         if ownership not in _OWNERSHIP_VALUES:
             errors.append(f"{label}.ownership must be one of {sorted(_OWNERSHIP_VALUES)}")
-        if "is_high_value" in asset and not isinstance(asset.get("is_high_value"), bool):
-            errors.append(f"{label}.is_high_value must be a boolean")
         if "confidence" in asset:
             errors.extend(_check_unit_interval(f"{label}.confidence", asset["confidence"]))
         else:
             errors.append(f"{label}.confidence is required")
         if "reason" in asset and not isinstance(asset.get("reason"), str):
             errors.append(f"{label}.reason must be a string")
+        verdict = asset.get("reachability_verdict")
+        if verdict is not None and verdict not in _REACHABILITY_VERDICTS:
+            errors.append(f"{label}.reachability_verdict must be one of {sorted(_REACHABILITY_VERDICTS)}")
 
     nodes = architecture.get("nodes") if isinstance(architecture, dict) else []
     edges = architecture.get("edges") if isinstance(architecture, dict) else []
@@ -403,6 +405,55 @@ def validate_asset_classification(classification: Any) -> list[str]:
                 errors.append(f"{label}.{endpoint} must be a non-empty string")
             elif ref not in valid_refs:
                 errors.append(f"{label}.{endpoint} references unknown node or asset: {ref}")
+
+    return errors
+
+
+_RECON_REACH = {"confirmed", "pending", "low"}
+
+
+def validate_recon(recon: Any) -> list[str]:
+    """校验 recon.json（AI 可读测绘结果）结构：只做结构/枚举/类型/禁止字段检查。"""
+    if not isinstance(recon, dict):
+        return ["recon must be an object"]
+    errors: list[str] = []
+    _check_forbidden_fields_recursive(recon, "recon", errors)
+    if not isinstance(recon.get("target"), str) or not str(recon.get("target") or "").strip():
+        errors.append("recon.target must be a non-empty string")
+    for field in ("infrastructure", "assets", "entry_points", "verification_tasks", "needs_human"):
+        if not isinstance(recon.get(field), list):
+            errors.append(f"recon.{field} must be an array")
+    if not isinstance(recon.get("stats"), dict):
+        errors.append("recon.stats must be an object")
+
+    for index, asset in enumerate(recon.get("assets") or []):
+        label = f"recon.assets[{index}]"
+        if not isinstance(asset, dict):
+            errors.append(f"{label} must be an object")
+            continue
+        if not isinstance(asset.get("host"), str) or not str(asset.get("host") or "").strip():
+            errors.append(f"{label}.host must be a non-empty string")
+        if asset.get("reachability") not in _RECON_REACH:
+            errors.append(f"{label}.reachability must be one of {sorted(_RECON_REACH)}")
+        verdict = asset.get("verdict")
+        if verdict is not None and verdict not in _REACHABILITY_VERDICTS:
+            errors.append(f"{label}.verdict must be one of {sorted(_REACHABILITY_VERDICTS)} or null")
+        if "needs_human" in asset and not isinstance(asset.get("needs_human"), bool):
+            errors.append(f"{label}.needs_human must be a boolean")
+        if "entry_type" in asset and not isinstance(asset.get("entry_type"), list):
+            errors.append(f"{label}.entry_type must be an array")
+        if "evidence" in asset and not isinstance(asset.get("evidence"), dict):
+            errors.append(f"{label}.evidence must be an object")
+
+    for index, node in enumerate(recon.get("infrastructure") or []):
+        label = f"recon.infrastructure[{index}]"
+        if not isinstance(node, dict):
+            errors.append(f"{label} must be an object")
+            continue
+        if not isinstance(node.get("ip"), str) or not str(node.get("ip") or "").strip():
+            errors.append(f"{label}.ip must be a non-empty string")
+        if "hosts" in node and not isinstance(node.get("hosts"), list):
+            errors.append(f"{label}.hosts must be an array")
 
     return errors
 

@@ -27,6 +27,11 @@ def save_asset_classification(target: str, classification: dict[str, Any], run_i
     return mcp_tools.save_asset_classification(target=target, classification=classification, run_id=run_id)
 
 
+@mcp.tool(description="确定性校验 recon.json（AI 可读测绘结果/攻击面清单）结构，返回 {valid, errors}，不调用 LLM。供 AI 渗透 agent 读取前自检。")
+def validate_recon(recon: dict[str, Any]) -> dict[str, Any]:
+    return mcp_tools.validate_recon_object(recon=recon)
+
+
 @mcp.tool(description="列出 report_agent 已生成的 Markdown / HTML 报告。指令示例：调用 list_reports，参数 {\"limit\": 10}。")
 def list_reports(limit: int = 20) -> dict[str, Any]:
     return mcp_tools.list_reports(limit=limit)

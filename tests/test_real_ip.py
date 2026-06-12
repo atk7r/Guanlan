@@ -22,9 +22,10 @@ def _dns_domain_asset(a_records: list[str], cnames: list[str] | None = None) -> 
 
 
 class RealIpTests(unittest.TestCase):
-    def test_verify_asset_sources_keep_confidence_weights(self) -> None:
-        self.assertEqual(source_confidence_for("dns"), 0.85)
-        self.assertEqual(source_confidence_for("real_ip"), 0.78)
+    def test_source_confidence_is_neutral(self) -> None:
+        # 已取消按来源主观加权：所有来源返回中性 0.5
+        self.assertEqual(source_confidence_for("dns"), 0.5)
+        self.assertEqual(source_confidence_for("real_ip"), 0.5)
 
     def test_current_a_records_emit_candidate_assets(self) -> None:
         assets = analyze_real_ip(

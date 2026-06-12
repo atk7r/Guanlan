@@ -54,4 +54,4 @@ Generate category titles flexibly. Do not lock every target into the same catego
 - Keep `thirdParty` separate from normal categories.
 - Put each asset in exactly one primary category.
 - If a category contains only unrelated or noisy assets, consider moving those assets to `thirdParty.assets`.
-- For high-value assets, ownership is represented by placement: target-owned assets stay under `categories`, while third-party or sidestation assets go under `thirdParty.assets`. Do not use category titles or `desc` values such as `本校资产`, `第三方旁站`, or `非本校` as the kind label.
+- Ownership is represented by placement: target-owned assets stay under `categories`, while third-party or sidestation assets go under `thirdParty.assets`. Do not use category titles or `desc` values such as `本校资产`, `第三方旁站`, or `非本校` as the kind label.

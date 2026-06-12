@@ -51,6 +51,11 @@ def read_collect_json(path: str, view: str = "summary", offset: int = 0, limit: 
     return mcp_tools.read_collect_json(path=path, view=view, offset=offset, limit=limit)
 
 
+@mcp.tool(description="对指定 host 补一次确定性探测（DNS/real_ip/alive_probe），把新鲜可达性回填进 collect JSON，写出 *_reverified.json。用于 AI 判为 needs_human / 未探测的资产「自己查→回填」：补探后 200/302/401 且标题有意义可合法升为已确认可达；仍判不了的才落人工。不调用 LLM。指令示例：调用 reverify_hosts，参数 {\"input_path\": \"output/collect_agent/full_results/example.json\", \"hosts\": [\"a.example.com\", \"b.example.com\"]}。")
+def reverify_hosts(input_path: str, hosts: list[str]) -> dict[str, Any]:
+    return mcp_tools.reverify_hosts(input_path=input_path, hosts=hosts)
+
+
 def main() -> int:
     mcp.run(transport="stdio")
     return 0

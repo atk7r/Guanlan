@@ -85,33 +85,32 @@ class HelperTests(unittest.TestCase):
         self.assertIn("| 资产 | 状态码 | 标题 | 来源 | tls_status | 标签 | 关联 |", lines)
         self.assertTrue(any("真实IP: 1.1.1.1" in line for line in lines))
 
-    def test_high_value_section_includes_linkage(self) -> None:
-        asset = _asset(asset="https://sso.x.edu.cn", metadata={"real_ips": ["1.1.1.1"]})
-        lines = rw._high_value_section([asset], {"sso.x.edu.cn": True})
+    def test_ascii_architecture_groups_by_ip_with_protection(self) -> None:
+        a = _asset(asset="https://aao.x.edu.cn",
+                   metadata={"status_code": 412, "title": "教务处", "real_ips": ["1.1.1.1"], "reachability": "pending"})
+        b = _asset(asset="https://mail.x.edu.cn",
+                   metadata={"status_code": 200, "title": "邮件", "real_ips": ["2.2.2.2"], "reachability": "confirmed"},
+                   raw={"merged_sources": [{"source": "alive_probe"}]})
+        text = "\n".join(rw._ascii_architecture([a, b], None, "x.edu.cn"))
+        self.assertIn("[IP] 1.1.1.1", text)
+        self.assertIn("[IP] 2.2.2.2", text)
+        self.assertIn("aao.x.edu.cn", text)
+        self.assertIn("412拦截", text)   # 保护状态标注
+        self.assertIn("✅", text)         # confirmed 图标
+        self.assertIn("🟡", text)         # pending 图标
 
-        self.assertIn("| 资产 | 状态码 | 标题 | 来源 | tls_status | 关联 |", lines)
-        self.assertTrue(any("真实IP: 1.1.1.1" in line for line in lines))
+    def test_protection_markers(self) -> None:
+        waf = _asset(tags=["WAF"], metadata={"status_code": 403})
+        self.assertIn("WAF", rw._protection_markers(waf))
+        cdn = _asset(metadata={"probable_cdn": True})
+        self.assertIn("CDN", rw._protection_markers(cdn))
+        bypassed = _asset(metadata={"cdn_bypass": {"result": "matched"}})
+        self.assertIn("源站已绕过", rw._protection_markers(bypassed))
 
     def test_meaningful_title_rejects_error_pages(self) -> None:
         self.assertFalse(rw._meaningful_title("403 Forbidden"))
         self.assertFalse(rw._meaningful_title(""))
         self.assertTrue(rw._meaningful_title("统一身份认证"))
-
-    def test_high_value_lookup_respects_ownership(self) -> None:
-        payload = {
-            "assets": [
-                {"asset": "sso.x.edu", "is_high_value": True, "ownership": "core"},
-                {"asset": "cnki.x.edu", "is_high_value": True, "ownership": "third_party"},
-                {"asset": "www.x.edu", "is_high_value": False, "ownership": "core"},
-            ]
-        }
-        lookup = rw._high_value_lookup(payload)
-        # AI 标高价值且归属本单位 -> 高价值
-        self.assertTrue(lookup[rw._asset_hostport("sso.x.edu")])
-        # 第三方即使 AI 标高价值也被 ownership 否决
-        self.assertFalse(lookup[rw._asset_hostport("cnki.x.edu")])
-        # AI 未标高价值 -> 非高价值
-        self.assertFalse(lookup[rw._asset_hostport("www.x.edu")])
 
 
 class FallbackCategoryTests(unittest.TestCase):
@@ -187,7 +186,10 @@ class ClassificationReportTests(unittest.TestCase):
         self.assertIn("资产语义分类(AI)", text)
         self.assertIn("资产架构图", text)
         self.assertIn("[打开资产架构图 asset_map.html](asset_map.html)", text)
-        self.assertIn("Markdown 报告不再重复渲染图形", text)
+        # 字符架构图渲染进 md，且不是 Mermaid/HTML 图
+        self.assertIn("```text", text)
+        self.assertIn("sso.x.edu.cn", text)
+        self.assertIn("图例：", text)
         self.assertNotIn("asset-arch-card", text)
         self.assertNotIn("```mermaid", text)
         self.assertNotIn("flowchart TD", text)
@@ -223,6 +225,49 @@ class ClassificationReportTests(unittest.TestCase):
         self.assertIn("为情报源（FOFA/Quake/zerozone/hunter）数据且探测未确认存活", text)
         self.assertNotIn("归属=", text)
         self.assertNotIn("置信度=", text)
+
+    def _classification_with_verdict(self, asset: str, verdict: str, reason: str) -> dict:
+        return {
+            "target": "x.edu.cn",
+            "categories": [{"id": "portal", "name": "对外门户与官网", "is_high_value": False, "members": [asset], "rationale": "r"}],
+            "assets": [{"asset": asset, "category_id": "portal", "ownership": "core", "is_high_value": False,
+                        "confidence": 0.7, "reason": reason, "reachability_verdict": verdict}],
+            "architecture": {
+                "nodes": [{"id": "org", "label": "X", "type": "org"}, {"id": "portal", "label": "对外门户与官网", "type": "domain_group"}],
+                "edges": [{"from": "org", "to": "portal"}, {"from": "portal", "to": f"asset:{asset}"}],
+            },
+            "sidestations": [],
+        }
+
+    def test_pending_reason_shows_reachability_verdict(self) -> None:
+        cls = self._classification_with_verdict("https://portal.x.edu.cn", "likely_real", "标题为真实业务门户")
+        text = self._render([_pending_portal()], classification=cls)
+        self.assertIn("AI研判:疑似真实", text)
+        self.assertIn("标题为真实业务门户", text)
+
+    def test_needs_human_section_lists_assets(self) -> None:
+        cls = self._classification_with_verdict("https://portal.x.edu.cn", "needs_human", "信号不足，无法判定")
+        text = self._render([_pending_portal()], classification=cls)
+        self.assertIn("待人工终裁", text)
+        self.assertIn("https://portal.x.edu.cn", text)
+        self.assertIn("信号不足，无法判定", text)
+
+    def test_verdict_matches_across_url_and_host_forms(self) -> None:
+        # 分类用裸 host 键，报告资产是 url 形态（探测过的资产常被渲染为 https://...）：
+        # 必须跨形态匹配，否则 verdict/类目对探测过的资产大面积漏匹配。
+        cls = self._classification_with_verdict("portal.x.edu.cn", "needs_human", "信号不足，需人工核验")
+        text = self._render([_pending_portal()], classification=cls)  # _pending_portal = https://portal.x.edu.cn
+        self.assertIn("AI研判:待人工终裁", text)
+        self.assertIn("对外门户与官网", text)  # 业务类目同样跨形态命中
+        self.assertIn("信号不足，需人工核验", text)
+
+    def test_cdn_bypass_failure_note_in_reason(self) -> None:
+        waf = _asset(asset="https://waf.x.edu.cn", tags=["WAF"],
+                     metadata={"status_code": 403, "title": "blocked",
+                               "cdn_bypass": {"fronted": True, "result": "no_candidates",
+                                              "candidates_tried": 0, "attempted": False}})
+        text = self._render([waf])
+        self.assertIn("CDN/WAF 后方未验证", text)
 
     def test_invalid_classification_uses_fallback(self) -> None:
         text = self._render([_confirmed_sso()], classification={"categories": []})
@@ -289,6 +334,74 @@ class ClassificationMergeTests(unittest.TestCase):
         payload, note = rw._load_classification_or_fallback(items, "x.edu.cn", classification, None)
         self.assertIsNone(note)
         self.assertEqual(len(payload["assets"]), 1)
+
+
+class ZeroZoneCandidateSectionTests(unittest.TestCase):
+    """ZeroZone 候选章节：威胁情报源宽松关联资产与主采集隔离后的报告呈现。"""
+
+    def _render_with_candidates(self, candidates) -> str:  # noqa: ANN001
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "report.md"
+            rw.write_markdown_report(
+                [_confirmed_sso()],
+                path.as_posix(),
+                target="cdut.edu.cn",
+                zerozone_candidates=candidates,
+            )
+            return path.read_text(encoding="utf-8")
+
+    def _candidate(self, asset: str, relation: str, **extra):  # noqa: ANN001
+        base = {
+            "asset": asset,
+            "asset_type": "domain",
+            "source": "zerozone",
+            "metadata": {"title": extra.get("title", "")},
+            "zz_relation": relation,
+            "zz_evidence": extra.get("evidence", []),
+            "zz_signals": extra.get("signals", {}),
+        }
+        return base
+
+    def test_no_candidates_no_section(self) -> None:
+        text = self._render_with_candidates(None)
+        self.assertNotIn("ZeroZone 关联情报候选", text)
+        text2 = self._render_with_candidates([])
+        self.assertNotIn("ZeroZone 关联情报候选", text2)
+
+    def test_cross_org_candidate_listed_with_evidence(self) -> None:
+        candidates = [
+            self._candidate(
+                "ems.nefu.edu.cn",
+                "cross_org_candidate",
+                title="校园邮箱",
+                evidence=["未匹配任何核心资产的 host、组织名'东北林业大学'；疑似跨组织资产"],
+                signals={"risk_score": 40},
+            ),
+        ]
+        text = self._render_with_candidates(candidates)
+        self.assertIn("ZeroZone 关联情报候选", text)
+        self.assertIn("疑似误报清单", text)
+        self.assertIn("ems.nefu.edu.cn", text)
+        self.assertIn("东北林业大学", text)
+        self.assertIn("40", text)  # 风险分
+
+    def test_relation_group_counts(self) -> None:
+        candidates = [
+            self._candidate("mail.cdut.edu.cn", "supplementary"),
+            self._candidate("new.cdut.edu.cn", "likely_target"),
+            self._candidate("x.com", "cross_org_candidate", evidence=["未匹配"]),
+            self._candidate("y.com", "cross_org_candidate", evidence=["未匹配"]),
+        ]
+        text = self._render_with_candidates(candidates)
+        self.assertIn("| supplementary | 1 |", text)
+        self.assertIn("| likely_target | 1 |", text)
+        self.assertIn("| cross_org_candidate | 2 |", text)
+
+    def test_supplementary_only_no_cross_org_list(self) -> None:
+        candidates = [self._candidate("mail.cdut.edu.cn", "supplementary")]
+        text = self._render_with_candidates(candidates)
+        self.assertIn("ZeroZone 关联情报候选", text)
+        self.assertNotIn("疑似误报清单", text)
 
 
 if __name__ == "__main__":

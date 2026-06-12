@@ -77,6 +77,7 @@ class Settings:
     probe_workers: int
     enable_favicon: bool
     max_assets: int
+    max_pages: int = 1
     user_agent: str = "osint-ai-collector/0.1"
     rate_limits: Dict[str, float] = field(default_factory=dict)
     concurrency_limits: Dict[str, int] = field(default_factory=dict)
@@ -101,6 +102,7 @@ class Settings:
             probe_workers=mode_config.probe_workers,
             enable_favicon=mode_config.enable_favicon,
             max_assets=mode_config.max_assets,
+            max_pages=mode_config.max_pages,
             user_agent="osint-ai-collector/0.1",
             rate_limits={
                 "quake": 1.0,

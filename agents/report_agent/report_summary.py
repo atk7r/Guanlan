@@ -13,7 +13,7 @@ def build_summary(payload: dict[str, Any], report_path: str | None = None) -> di
     """从 collect_agent 输出构造 report summary。"""
     now = _utc_now()
     collect_summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
-    return {
+    summary = {
         "schema_version": SCHEMA_VERSION,
         "created_at": now,
         "updated_at": now,
@@ -25,6 +25,28 @@ def build_summary(payload: dict[str, Any], report_path: str | None = None) -> di
         "skipped_count": payload.get("skipped_count", collect_summary.get("skipped_count", 0)),
         "report_path": report_path,
     }
+    zz_counts = _relation_counts(payload.get("zerozone_candidates"), "zz_relation")
+    if zz_counts:
+        summary["zerozone_candidates"] = zz_counts
+    org_counts = _relation_counts(payload.get("org_scope_candidates"), "relation")
+    if org_counts:
+        summary["org_scope_candidates"] = org_counts
+    return summary
+
+
+def _relation_counts(candidates: Any, relation_field: str) -> dict[str, int]:
+    """统计组织关联候选各关联度计数，便于快速感知误报规模。"""
+    if not isinstance(candidates, list) or not candidates:
+        return {}
+    counts: dict[str, int] = {}
+    for item in candidates:
+        if not isinstance(item, dict):
+            continue
+        relation = str(item.get(relation_field) or "cross_org_candidate")
+        counts[relation] = counts.get(relation, 0) + 1
+    if counts:
+        counts["total"] = sum(counts.values())
+    return counts
 
 
 def _utc_now() -> str:

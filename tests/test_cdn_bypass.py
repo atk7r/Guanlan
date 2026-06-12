@@ -5,7 +5,7 @@ from unittest import mock
 
 from osint_ai.collectors import cdn_bypass
 from osint_ai.config import Settings
-from osint_ai.schemas import Asset
+from osint_ai.schemas import Asset, NEUTRAL_CONFIDENCE
 
 
 def _alive(url, cdn_type=None, favicon="", title="", status=200):
@@ -45,8 +45,9 @@ class CdnBypassTest(unittest.TestCase):
 
     def test_no_cdn_assets_returns_empty(self):
         alive = [_alive("https://a.edu", cdn_type=None, favicon="111")]
-        out = cdn_bypass.cdn_bypass(alive, [], self.settings)
+        out, outcomes = cdn_bypass.cdn_bypass(alive, [], self.settings)
         self.assertEqual(out, [])
+        self.assertEqual(outcomes, {})
 
     def test_favicon_match_yields_origin(self):
         alive = [_alive("https://a.edu", cdn_type="cdn", favicon="111", title="登录")]
@@ -60,11 +61,13 @@ class CdnBypassTest(unittest.TestCase):
             metadata={"favicon_hash": "111", "title": "登录", "status_code": 200, "forced_host": "a.edu"},
         )
         with mock.patch.object(cdn_bypass, "httpx_probe_hostbound", return_value=([probe], {})) as hb:
-            out = cdn_bypass.cdn_bypass(alive, real, self.settings)
+            out, outcomes = cdn_bypass.cdn_bypass(alive, real, self.settings)
         self.assertEqual(len(out), 1)
         self.assertEqual(out[0].asset, "9.9.9.9")
         self.assertEqual(out[0].source, "cdn_bypass")
         self.assertEqual(out[0].metadata["match_basis"], "favicon_hash")
+        self.assertEqual(outcomes["a.edu"]["result"], "matched")
+        self.assertEqual(outcomes["a.edu"]["candidates_tried"], 1)
         # 只把历史 IP 当候选，当前 A 记录被排除
         self.assertEqual(hb.call_args.args[0], ["https://9.9.9.9"])
 
@@ -72,8 +75,10 @@ class CdnBypassTest(unittest.TestCase):
         alive = [_alive("https://a.edu", cdn_type="waf", favicon="111")]
         real = [_real_ip("1.1.1.1", "a.edu", historical=[], current=["1.1.1.1"])]
         with mock.patch.object(cdn_bypass, "httpx_probe_hostbound", return_value=([], {})) as hb:
-            out = cdn_bypass.cdn_bypass(alive, real, self.settings)
+            out, outcomes = cdn_bypass.cdn_bypass(alive, real, self.settings)
         self.assertEqual(out, [])
+        self.assertEqual(outcomes["a.edu"]["result"], "no_candidates")
+        self.assertFalse(outcomes["a.edu"]["attempted"])
         hb.assert_not_called()
 
     def test_no_match_no_origin(self):
@@ -88,8 +93,10 @@ class CdnBypassTest(unittest.TestCase):
             metadata={"favicon_hash": "222", "title": "其它", "status_code": 403},
         )
         with mock.patch.object(cdn_bypass, "httpx_probe_hostbound", return_value=([probe], {})):
-            out = cdn_bypass.cdn_bypass(alive, real, self.settings)
+            out, outcomes = cdn_bypass.cdn_bypass(alive, real, self.settings)
         self.assertEqual(out, [])
+        self.assertEqual(outcomes["a.edu"]["result"], "no_match")
+        self.assertTrue(outcomes["a.edu"]["attempted"])
 
     def test_title_status_match(self):
         alive = [_alive("https://a.edu", cdn_type="cdn", favicon="", title="统一身份认证", status=200)]
@@ -103,10 +110,12 @@ class CdnBypassTest(unittest.TestCase):
             metadata={"favicon_hash": "", "title": "统一身份认证", "status_code": 200},
         )
         with mock.patch.object(cdn_bypass, "httpx_probe_hostbound", return_value=([probe], {})):
-            out = cdn_bypass.cdn_bypass(alive, real, self.settings)
+            out, outcomes = cdn_bypass.cdn_bypass(alive, real, self.settings)
         self.assertEqual(len(out), 1)
         self.assertEqual(out[0].metadata["match_basis"], "title+status")
-        self.assertEqual(out[0].confidence, 0.7)
+        self.assertEqual(outcomes["a.edu"]["result"], "matched")
+        # 已取消权重数字：命中依据写 match_basis，confidence 为中性值
+        self.assertEqual(out[0].confidence, NEUTRAL_CONFIDENCE)
 
 
 if __name__ == "__main__":

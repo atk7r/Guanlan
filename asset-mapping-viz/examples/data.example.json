@@ -15,7 +15,7 @@
       "color": "yellow",
       "icon": "🔐",
       "assets": [
-        { "value": "https://auth.example.edu.cn", "status": "high", "desc": "统一登录" },
+        { "value": "https://auth.example.edu.cn", "status": "ok", "desc": "统一登录" },
         { "value": "https://sso.example.edu.cn", "status": "risk", "desc": "身份认证" }
       ]
     },
@@ -25,7 +25,7 @@
       "icon": "🎓",
       "assets": [
         { "value": "https://zs.example.edu.cn", "status": "ok", "desc": "招生入口" },
-        { "value": "https://jwc.example.edu.cn", "status": "high", "desc": "教务系统" },
+        { "value": "https://jwc.example.edu.cn", "status": "ok", "desc": "教务系统" },
         { "value": "https://cs.example.edu.cn", "status": "ok", "desc": "院系站点" }
       ]
     },
@@ -34,7 +34,7 @@
       "color": "orange",
       "icon": "🛡️",
       "assets": [
-        { "value": "https://vpn.example.edu.cn", "status": "high", "desc": "VPN入口" },
+        { "value": "https://vpn.example.edu.cn", "status": "ok", "desc": "VPN入口" },
         { "value": "https://webvpn.example.edu.cn", "status": "risk", "desc": "远程接入" }
       ]
     },
@@ -43,8 +43,8 @@
       "color": "purple",
       "icon": "💼",
       "assets": [
-        { "value": "https://mail.example.edu.cn", "status": "high", "desc": "邮件系统" },
-        { "value": "https://oa.example.edu.cn", "status": "high", "desc": "办公系统" }
+        { "value": "https://mail.example.edu.cn", "status": "ok", "desc": "邮件系统" },
+        { "value": "https://oa.example.edu.cn", "status": "ok", "desc": "办公系统" }
       ]
     },
     {
@@ -52,8 +52,8 @@
       "color": "cyan",
       "icon": "🗄️",
       "assets": [
-        { "value": "203.0.113.10", "status": "high", "desc": "真实IP" },
-        { "value": "203.0.113.10:8443", "status": "high", "desc": "管理端口" },
+        { "value": "203.0.113.10", "status": "ok", "desc": "真实IP" },
+        { "value": "203.0.113.10:8443", "status": "ok", "desc": "管理端口" },
         { "value": "203.0.113.21", "status": "risk", "desc": "基础设施" }
       ]
     }
@@ -67,7 +67,6 @@
   },
   "notes": [
     "本图基于已知资产分类整理，便于安全评估与渗透测试。",
-    "建议优先复核高价值资产中的系统与端口。",
     "第三方/旁站不默认归属目标，建议排除或单独验证。"
   ]
 }

@@ -108,12 +108,13 @@ class LearningWorkflowTests(unittest.TestCase):
 
 
 class ShowCollectTests(unittest.TestCase):
-    def test_summarize_layers_and_high_value(self) -> None:
+    def test_summarize_layers(self) -> None:
         view = show_collect.summarize(_collect_payload())
         self.assertEqual(view["asset_count"], 2)
         self.assertEqual([a["asset"] for a in view["confirmed"]], ["https://sso.example.edu"])
         self.assertEqual(view["pending_count"], 1)
-        self.assertEqual([a["asset"] for a in view["high_value"]], ["https://sso.example.edu"])
+        # 已取消高/低价值划分：summary 不再产出 high_value
+        self.assertNotIn("high_value", view)
 
     def test_render_is_utf8_text(self) -> None:
         text = show_collect.render(show_collect.summarize(_collect_payload()))

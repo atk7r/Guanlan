@@ -27,13 +27,11 @@ logger = logging.getLogger(__name__)
 
 
 def _apply_source_confidence(assets: Iterable[Asset]) -> List[Asset]:
-    """给资产补充来源可信度，并把原始 confidence 与来源权重合并。"""
+    """清洗 metadata；不再按来源主观加权 confidence（已取消权重设计）。"""
     normalized: List[Asset] = []
     for asset in assets:
         asset.source_confidence = source_confidence_for(asset.source)
         asset.metadata = clean_value(asset.metadata or {})
-        asset.metadata["source_confidence"] = asset.source_confidence
-        asset.confidence = max(0.0, min(1.0, (asset.confidence + asset.source_confidence) / 2))
         normalized.append(asset)
     return normalized
 

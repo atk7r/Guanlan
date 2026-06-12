@@ -205,9 +205,11 @@ def verify_assets_sync(assets: list[Asset], settings: Settings) -> tuple[list[As
     _mark_attempted(assets, hosts, probe_failures)
     consumed = _enrich_origins_with_probes(assets, alive_assets)
     verification_assets.extend(probe for probe in alive_assets if id(probe) not in consumed)
-    bypass_assets = cdn_bypass(alive_assets, _real_ip_assets(verification_assets), settings)
+    bypass_assets, bypass_outcomes = cdn_bypass(alive_assets, _real_ip_assets(verification_assets), settings)
     summary["cdn_bypass_assets"] = len(bypass_assets)
     verification_assets.extend(bypass_assets)
+    _mark_cdn_bypass(assets, bypass_outcomes)
+    summary["cdn_bypass_outcomes"] = _bypass_outcome_breakdown(bypass_outcomes)
     summary["alive_probe_failures"] = len(probe_failures)
     summary["unreachable_reasons"] = _reason_breakdown(probe_failures)
     _link_domain_ips(verification_assets)
@@ -237,11 +239,13 @@ async def verify_assets_async(assets: list[Asset], settings: Settings) -> tuple[
     _mark_attempted(assets, hosts, probe_failures)
     consumed = _enrich_origins_with_probes(assets, alive_assets)
     verification_assets.extend(probe for probe in alive_assets if id(probe) not in consumed)
-    bypass_assets = await asyncio.to_thread(
+    bypass_assets, bypass_outcomes = await asyncio.to_thread(
         cdn_bypass, alive_assets, _real_ip_assets(verification_assets), settings
     )
     summary["cdn_bypass_assets"] = len(bypass_assets)
     verification_assets.extend(bypass_assets)
+    _mark_cdn_bypass(assets, bypass_outcomes)
+    summary["cdn_bypass_outcomes"] = _bypass_outcome_breakdown(bypass_outcomes)
     summary["alive_probe_failures"] = len(probe_failures)
     summary["unreachable_reasons"] = _reason_breakdown(probe_failures)
     _link_domain_ips(verification_assets)
@@ -293,11 +297,14 @@ def _merge_probe_evidence(asset: Asset, probe: Asset) -> None:
     merged = asset.raw.setdefault("merged_sources", [])
     if not any(isinstance(item, dict) and item.get("source") == "alive_probe" for item in merged):
         merged.append({"source": "alive_probe", "raw": {"probe_asset": str(probe.asset)}})
-    # 删“待验证/噪音资产”标签与可达性判定统一口径：错误页标题(403/404/5xx)不算有意义，
-    # 避免“200 但页面是错误页”被摘掉待验证标签却仍判 pending，标签与可达性打架。
+    # 标签口径与 _reachability(bridge.py) 判 confirmed 完全对齐：状态码 ∈ {200,302,401}
+    # 且标题有意义。满足则删“待验证/噪音资产”并补“已确认可达”，避免标签字段空缺（既无待验证
+    # 也无已确认可达）；错误页/跳转页标题被 is_meaningful_title 判无意义，不会误补确认标签。
     status = _status_int(probe_meta.get("status_code"))
-    if status is not None and 200 <= status < 400 and is_meaningful_title(probe_meta.get("title")):
+    if status in (200, 302, 401) and is_meaningful_title(probe_meta.get("title")):
         asset.tags = [tag for tag in asset.tags if tag not in {"待验证", "噪音资产"}]
+        if "已确认可达" not in asset.tags:
+            asset.tags = [*asset.tags, "已确认可达"]
 
 
 def _enrich_origins_with_probes(assets: list[Asset], alive_assets: list[Asset]) -> set[int]:
@@ -497,6 +504,32 @@ def _mark_attempted(
             asset.metadata["unreachable_detail"] = failure.get("detail") or ""
             if failure.get("tls_error") and not asset.metadata.get("tls_error"):
                 asset.metadata["tls_error"] = failure["tls_error"]
+
+
+def _mark_cdn_bypass(assets: list[Asset], outcomes: dict[str, dict]) -> None:
+    """把 CDN/WAF 域名的绕过结局盖到原始资产上（确定性证据，供 AI 在待验证/低质量桶研判）。
+
+    结局按 host 匹配；写入 metadata['cdn_bypass']，经 bridge._backfill_reachability 随可达性
+    一起回填，避免平台 record 重建时被丢弃。绕过成功/失败都如实记录，不改可达性分层。
+    """
+    if not outcomes:
+        return
+    normalized = {str(domain).strip().lower().rstrip("."): outcome for domain, outcome in outcomes.items()}
+    for asset in assets:
+        host = _host_for_asset(asset)
+        outcome = normalized.get(host)
+        if not outcome:
+            continue
+        asset.metadata = dict(asset.metadata or {})
+        asset.metadata["cdn_bypass"] = dict(outcome)
+
+
+def _bypass_outcome_breakdown(outcomes: dict[str, dict]) -> dict[str, int]:
+    breakdown: dict[str, int] = {}
+    for outcome in outcomes.values():
+        result = str(outcome.get("result") or "no_candidates")
+        breakdown[result] = breakdown.get(result, 0) + 1
+    return breakdown
 
 
 def _representative_failure(targets: list[str], probe_failures: dict[str, dict]) -> dict | None:

@@ -48,4 +48,7 @@ def render_markdown(
         classification=classification,
         classification_path=classification_path,
         wildcard_clusters=payload.get("wildcard_clusters") if isinstance(payload.get("wildcard_clusters"), list) else None,
+        zerozone_candidates=payload.get("zerozone_candidates") if isinstance(payload.get("zerozone_candidates"), list) else None,
+        vpn_clusters=payload.get("vpn_clusters") if isinstance(payload.get("vpn_clusters"), list) else None,
+        org_scope_candidates=payload.get("org_scope_candidates") if isinstance(payload.get("org_scope_candidates"), list) else None,
     )
