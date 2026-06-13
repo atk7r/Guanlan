@@ -29,7 +29,7 @@ from osint_ai.ai.report_writer import (
 )
 from osint_ai.normalizers.bridge import assets_for_report
 from osint_ai.schemas import Asset
-from osint_ai.text_utils import clean_text
+from osint_ai.text_utils import clean_text, is_meaningful_title
 
 # entry_type 关键词→入口类型（确定性映射，描述「是什么入口」，不含攻击手法）
 _ENTRY_PATTERNS = [
@@ -188,9 +188,33 @@ def build_recon(payload: Dict[str, Any], classification: Optional[dict] = None,
             host_asset[host] = asset
 
     ip_hosts, host_ips, ip_asset = _ip_index(assets)
+
+    # 孤儿 IP 服务：ip 型资产，有服务证据(状态码或有意义标题)，且未被任何域名记录的 real_ip 覆盖。
+    # 否则「裸 IP 上的服务、无反解域名」(real_ip 发现) 会从攻击面清单彻底消失——既不在 assets
+    # (只收 domain/url)，无域名时也不在 infrastructure(ip_hosts 要求有反解域名)。
+    covered_ips = {
+        str(ip).strip()
+        for asset in host_asset.values()
+        for ip in (asset.metadata or {}).get("real_ips") or []
+    }
+    orphan_ip_asset: Dict[str, Asset] = {}
+    for asset in assets:
+        if asset.asset_type != "ip":
+            continue
+        ip = _asset_host(asset.asset)
+        if not ip or ip in covered_ips or ip in host_asset:
+            continue
+        if _status(asset) is None and not is_meaningful_title(clean_text((asset.metadata or {}).get("title"))):
+            continue  # 无服务证据的纯 IP 节点留给 infrastructure，不当独立资产记录
+        if ip not in orphan_ip_asset or _arch_rank(asset) > _arch_rank(orphan_ip_asset[ip]):
+            orphan_ip_asset[ip] = asset
+    for ip in orphan_ip_asset:
+        host_ips.setdefault(ip, set()).add(ip)  # 孤儿 IP 记录的 ips 字段含自身
+
+    record_hosts: Dict[str, Asset] = {**host_asset, **orphan_ip_asset}
     records = [
-        _asset_record(host, host_asset[host], host_ips, category_lookup, verdict_lookup, ownership_lookup, root)
-        for host in sorted(host_asset)
+        _asset_record(host, record_hosts[host], host_ips, category_lookup, verdict_lookup, ownership_lookup, root)
+        for host in sorted(record_hosts)
     ]
     infrastructure = []
     for ip in sorted(ip_hosts, key=lambda i: (-len(ip_hosts[i]), i)):
@@ -211,7 +235,7 @@ def build_recon(payload: Dict[str, Any], classification: Optional[dict] = None,
         "organization": (classification_payload or {}).get("organization") or target,
         "generated_at": _utc_now(),
         "stats": {
-            "hosts": len(host_asset),
+            "hosts": len(record_hosts),
             "confirmed": len(layers["confirmed"]),
             "pending": len(layers["pending"]),
             "low": len(layers["low"]),

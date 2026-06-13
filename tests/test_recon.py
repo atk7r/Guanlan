@@ -75,6 +75,24 @@ class ReconTests(unittest.TestCase):
         self.assertEqual(sso["evidence"].get("status"), 200)
         self.assertIs(sso["needs_human"], False)
 
+    def test_orphan_ip_service_included(self):
+        # 裸 IP 上有服务(标题/状态)、无反解域名、未被任何域名 real_ip 覆盖 -> 须进 assets/entry_points
+        payload = _payload()
+        payload["assets"].append(
+            {"asset": "https://10.9.9.9", "asset_type": "ip", "source": "real_ip", "tags": ["待验证"], "raw": {},
+             "metadata": {"status_code": 200, "title": "管理后台 admin console", "reachability": "pending"}}
+        )
+        recon = build_recon(payload, classification=_classification())
+        self.assertEqual(validate_recon(recon), [])
+        hosts = {a["host"] for a in recon["assets"]}
+        self.assertIn("10.9.9.9", hosts)
+        rec = next(a for a in recon["assets"] if a["host"] == "10.9.9.9")
+        self.assertEqual(rec["ips"], ["10.9.9.9"])
+        self.assertIn("admin", rec["entry_type"])
+        self.assertIn("10.9.9.9", [e["host"] for e in recon["entry_points"]])
+        # 被域名 real_ip 覆盖的 IP 不重复作独立记录（仍只在 infrastructure）
+        self.assertNotIn("1.1.1.1", hosts)
+
     def test_validate_recon_rejects_bad_reachability(self):
         bad = build_recon(_payload(), classification=_classification())
         bad["assets"][0]["reachability"] = "reachable"

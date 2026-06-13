@@ -110,6 +110,10 @@ def merge_normalized_assets(assets: List[Asset]) -> List[Asset]:
     """按 canonical_key 分组合并，返回去重后的 Asset 列表（按 key 排序，确定性）。"""
     groups: Dict[str, List[Asset]] = {}
     for asset in assets:
+        # 跳过无身份（空 asset/空 host）记录：否则各源无 ip/host/url 的畸形记录会全部塌缩进
+        # 同一个 "" 桶、合并成一条空白资产流入报告。与 schemas.dedupe_assets 的空值保护一致。
+        if not str(asset.asset or "").strip():
+            continue
         key = (asset.metadata or {}).get("canonical_key") or asset.normalized_key()
         groups.setdefault(key, []).append(asset)
     return [_merge_group(key, groups[key]) for key in sorted(groups)]

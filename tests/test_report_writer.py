@@ -148,6 +148,135 @@ class LayerAssetsTests(unittest.TestCase):
         self.assertNotIn("https://sso2.x.edu.cn", [a.asset for a in layers["confirmed"]])
 
 
+class DisplayCollapseTests(unittest.TestCase):
+    def _probe_confirmed(self, asset: str, tags: list[str]) -> Asset:
+        return _asset(
+            asset=asset,
+            asset_type="url" if asset.startswith("http") else "domain",
+            source="quake",
+            tags=tags,
+            metadata={"status_code": 302, "title": "aTrust 2.0"},
+            raw={"merged_sources": [{"source": "alive_probe"}]},
+        )
+
+    def test_writestyle_variants_collapse_to_one_row(self) -> None:
+        # http:// 、https:// 与裸域名是同一入口的纯写法差异，应折叠为一行，标签并集保留
+        variants = [
+            self._probe_confirmed("https://cnki.x.edu.cn", ["HTTPS"]),
+            self._probe_confirmed("http://cnki.x.edu.cn", ["待验证"]),
+            self._probe_confirmed("cnki.x.edu.cn", ["OA"]),
+        ]
+        layers = rw._layer_assets(variants)
+        confirmed = layers["confirmed"]
+        self.assertEqual(len(confirmed), 1)
+        # 合并后标签是三个变体的并集
+        self.assertEqual(set(confirmed[0].tags), {"HTTPS", "待验证", "OA"})
+
+    def test_distinct_ports_are_not_collapsed(self) -> None:
+        a = self._probe_confirmed("https://x.edu.cn:8443", ["HTTPS"])
+        b = self._probe_confirmed("https://x.edu.cn:9443", ["HTTPS"])
+        layers = rw._layer_assets([a, b])
+        self.assertEqual(len(layers["confirmed"]), 2)
+
+    def test_port_sweep_collapses_in_low_layer(self) -> None:
+        ports = [3050, 4022, 7004, 8899, 49154]
+        sweep = [
+            _asset(asset=f"http://imap.x.edu.cn:{port}", tags=["噪音资产"], metadata={})
+            for port in ports
+        ]
+        # 带状态码的端口不算无响应噪音，应逐条保留
+        responsive = _asset(
+            asset="http://imap.x.edu.cn:9000",
+            tags=["噪音资产"],
+            metadata={"status_code": 200, "title": "Admin Console"},
+        )
+        layers = rw._layer_assets([*sweep, responsive])
+        low = layers["low"]
+        summary_rows = [a for a in low if "无响应端口" in a.asset]
+        self.assertEqual(len(summary_rows), 1)
+        self.assertEqual(summary_rows[0].metadata.get("port_sweep_count"), 5)
+        # 带状态码的端口未被折叠
+        self.assertIn("http://imap.x.edu.cn:9000", [a.asset for a in low])
+        # 5 个噪音端口已折叠：低质量层只剩 汇总行 + 响应端口 = 2 行
+        self.assertEqual(len(low), 2)
+
+    def test_port_sweep_below_threshold_kept(self) -> None:
+        sweep = [
+            _asset(asset=f"http://imap.x.edu.cn:{port}", tags=["噪音资产"], metadata={})
+            for port in (3050, 4022)
+        ]
+        layers = rw._layer_assets(sweep)
+        self.assertFalse(any("无响应端口" in a.asset for a in layers["low"]))
+        self.assertEqual(len(layers["low"]), 2)
+
+    def test_port_sweep_exempts_ai_verdict_port(self) -> None:
+        # AI 对某个端口给过研判 -> 必须豁免、逐条保留，代码绝不吞掉 AI 判定
+        sweep = [
+            _asset(asset=f"http://imap.x.edu.cn:{port}", tags=["噪音资产"], metadata={})
+            for port in (3050, 4022, 7004, 8899, 49154)
+        ]
+        verdicts = {"imap.x.edu.cn:7004": ("needs_human", "疑似真实服务")}
+        layers = rw._layer_assets(sweep, verdicts)
+        low_assets = [a.asset for a in layers["low"]]
+        self.assertIn("http://imap.x.edu.cn:7004", low_assets)
+        # 其余 4 个 AI 沉默端口仍折叠为一条汇总行（恰好达阈值 4）
+        summary = [a for a in layers["low"] if "无响应端口" in a.asset]
+        self.assertEqual(len(summary), 1)
+        self.assertEqual(summary[0].metadata.get("port_sweep_count"), 4)
+
+    def test_distinct_ipv6_not_folded_as_ports(self) -> None:
+        # IPv6 感知：多个不同 IPv6 地址不能被当成同主机 "2001" 的端口而错折叠
+        ipv6 = [
+            _asset(asset=h, asset_type="ip", tags=["噪音资产"], metadata={})
+            for h in ("2001:db8::1", "2001:db8::2", "2001:db8::3", "2001:db8::4", "2001:db8::5")
+        ]
+        layers = rw._layer_assets(ipv6)
+        self.assertFalse(any("无响应端口" in a.asset for a in layers["low"]))
+        self.assertEqual(len(layers["low"]), 5)
+
+    def test_host_port_is_ipv6_aware(self) -> None:
+        # 纯 IPv6 整体作 host、无端口，不被冒号误切
+        self.assertEqual(rw._host_port("2001:db8::1"), ("2001:db8::1", None))
+        # "2001:db8::1:8443" 本身即合法 IPv6（无括号无法区分端口）-> 整体作 host，安全不误切
+        self.assertEqual(rw._host_port("2001:db8::1:8443"), ("2001:db8::1:8443", None))
+        # 域名/IPv4 的 host:port 正常切分
+        self.assertEqual(rw._host_port("imap.x.edu.cn:3050"), ("imap.x.edu.cn", "3050"))
+        self.assertEqual(rw._host_port("1.2.3.4:8080"), ("1.2.3.4", "8080"))
+        self.assertEqual(rw._host_port("1.2.3.4"), ("1.2.3.4", None))
+
+    def test_port_sweep_skipped_when_verdicts_drop_below_threshold(self) -> None:
+        sweep = [
+            _asset(asset=f"http://imap.x.edu.cn:{port}", tags=["噪音资产"], metadata={})
+            for port in (3050, 4022, 7004, 8899)  # 恰好 4 个
+        ]
+        # AI 对一个端口发声 -> 可折叠端口降到 3 < 阈值 -> 全部逐条保留
+        verdicts = {"imap.x.edu.cn:8899": ("likely_real", "")}
+        layers = rw._layer_assets(sweep, verdicts)
+        self.assertFalse(any("无响应端口" in a.asset for a in layers["low"]))
+        self.assertEqual(len(layers["low"]), 4)
+
+
+class AssetHostportIPv6Tests(unittest.TestCase):
+    def test_recovers_bracketed_ipv6(self) -> None:
+        # 括号 IPv6 URL 经 urlparse 还原为裸 IPv6，不再被冒号截断成 "2001"
+        self.assertEqual(rw._asset_hostport("https://[2001:db8::1]"), "2001:db8::1")
+        self.assertEqual(rw._asset_hostport("https://[2001:db8::1]:8443"), "2001:db8::1:8443")
+        # 裸 IPv6（非 URL 形态）整体作为键，不被截断
+        self.assertEqual(rw._asset_hostport("2001:db8::1"), "2001:db8::1")
+
+
+class CodeVersionStampTests(unittest.TestCase):
+    def test_code_version_is_short_hex(self) -> None:
+        self.assertRegex(rw.CODE_VERSION, r"^[0-9a-f]{12}$")
+
+    def test_report_embeds_code_version(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "report.md"
+            rw.write_markdown_report([_confirmed_sso()], path.as_posix(), target="x.edu.cn")
+            text = path.read_text(encoding="utf-8")
+        self.assertIn(f"- 代码版本：{rw.CODE_VERSION}", text)
+
+
 class ClassificationReportTests(unittest.TestCase):
     def _render(self, assets: list[Asset], classification=None) -> str:  # noqa: ANN001
         with tempfile.TemporaryDirectory() as tmp:

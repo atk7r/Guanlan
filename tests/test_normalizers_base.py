@@ -16,6 +16,15 @@ class CleanHostTest(unittest.TestCase):
         self.assertEqual(base.clean_host(None), "")
         self.assertEqual(base.clean_host(""), "")
 
+    def test_bare_ipv6_preserved(self):
+        # 裸 IPv6 不能被首个冒号切断（回归：曾被切成 "2001"）
+        self.assertEqual(base.clean_host("2001:250:4816:83::46"), "2001:250:4816:83::46")
+        self.assertEqual(base.clean_host("FE80::1"), "fe80::1")
+        # 带方括号的 IPv6 仍剥括号
+        self.assertEqual(base.clean_host("[2001:db8::1]:8443"), "2001:db8::1")
+        # IPv4 host:port 仍正常剥端口
+        self.assertEqual(base.clean_host("1.2.3.4:8080"), "1.2.3.4")
+
 
 class PortTest(unittest.TestCase):
     def test_normalize(self):
@@ -93,6 +102,53 @@ class BuildAssetTest(unittest.TestCase):
         self.assertEqual(asset.asset, "219.219.169.172")
         self.assertEqual(asset.asset_type, "ip")
         self.assertEqual(asset.metadata["canonical_key"], "219.219.169.172:8080")
+
+    def test_ipv6_asset_form(self):
+        # 回归：IPv6 记录（host 为空、仅 ip）应归为 ip 资产，而非 "2001"/unknown
+        derived = {"host": None, "ip": "2001:250:4816:83::46", "port": 443}
+        asset = base.build_normalized_asset("quake", derived, {"ip": "2001:250:4816:83::46"})
+        self.assertEqual(asset.asset, "2001:250:4816:83::46")
+        self.assertEqual(asset.asset_type, "ip")
+
+    def test_passthrough_ipv6_url_is_bracketed(self):
+        # 模拟 fofa/hunter/zerozone 透传裸 IPv6 url -> build 集中收口统一加方括号
+        derived = {"host": None, "ip": "2001:db8::1", "url": "https://2001:db8::1", "port": 443}
+        asset = base.build_normalized_asset("zerozone", derived, {"ip": "2001:db8::1"})
+        self.assertEqual(asset.asset, "https://[2001:db8::1]")
+        self.assertEqual(asset.asset_type, "ip")
+
+
+class HostForUrlTest(unittest.TestCase):
+    def test_brackets_only_ipv6(self):
+        self.assertEqual(base.host_for_url("2001:db8::1"), "[2001:db8::1]")
+        self.assertEqual(base.host_for_url("1.2.3.4"), "1.2.3.4")
+        self.assertEqual(base.host_for_url("example.com"), "example.com")
+        # 已有方括号不重复包裹
+        self.assertEqual(base.host_for_url("[2001:db8::1]"), "[2001:db8::1]")
+
+
+class BracketIpv6UrlTest(unittest.TestCase):
+    def test_brackets_bare_ipv6_authority(self):
+        self.assertEqual(base.bracket_ipv6_url("https://2001:db8::1"), "https://[2001:db8::1]")
+        self.assertEqual(base.bracket_ipv6_url("http://2001:db8::1/x"), "http://[2001:db8::1]/x")
+
+    def test_leaves_others_unchanged(self):
+        self.assertEqual(base.bracket_ipv6_url("https://[2001:db8::1]"), "https://[2001:db8::1]")
+        self.assertEqual(base.bracket_ipv6_url("https://example.com"), "https://example.com")
+        self.assertEqual(base.bracket_ipv6_url("https://1.2.3.4:8080"), "https://1.2.3.4:8080")
+        self.assertEqual(base.bracket_ipv6_url("2001:db8::1"), "2001:db8::1")  # 非 url 原样
+
+
+class QuakeIPv6UrlTest(unittest.TestCase):
+    def test_ipv6_http_host_builds_bracketed_url(self):
+        # 回归：quake http.host 为 IPv6 时，经 build 集中守卫产出合法括号 url
+        from osint_ai.normalizers.quake import normalize_quake
+
+        rec = {"ip": "2001:db8::1", "port": 443,
+               "service": {"name": "http/ssl", "http": {"host": "2001:db8::1"}}}
+        asset = normalize_quake(rec)
+        self.assertEqual(asset.asset, "https://[2001:db8::1]")
+        self.assertEqual(asset.asset_type, "ip")
 
 
 if __name__ == "__main__":

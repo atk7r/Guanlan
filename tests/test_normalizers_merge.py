@@ -35,6 +35,17 @@ class MergeTest(unittest.TestCase):
         # 源并集
         self.assertEqual(sorted(m["sources"]), ["fofa", "quake", "zerozone"])
 
+    def test_drops_identityless_empty_assets(self):
+        # 无 ip/host/url 的畸形记录 -> 空 asset；合并须丢弃，不得塌缩成一条空白资产
+        good = mk("fofa", "example.com", 443, title="门户")
+        empty1 = mk("quake", "", None, raw={"junk": 1})
+        empty2 = mk("zerozone", "", None, raw={"junk": 2})
+        self.assertEqual(empty1.asset, "")  # 前置确认确实是空资产
+        out = merge_normalized_assets([good, empty1, empty2])
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0].asset, "example.com")
+        self.assertFalse(any(not str(a.asset).strip() for a in out))
+
     def test_same_source_multiport_keeps_all_raw(self):
         a = mk("zerozone", "219.219.169.172", 443, raw={"id": "443"})
         b = mk("zerozone", "219.219.169.172", 80, raw={"id": "80"})

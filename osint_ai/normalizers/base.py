@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import ipaddress
 from typing import Any, Dict, List, Optional
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit, urlunsplit
 
 from osint_ai.schemas import Asset, source_confidence_for
 
@@ -29,7 +29,37 @@ def clean_host(value: Any) -> str:
     head = text.split("/", 1)[0]
     if head.startswith("["):
         return head.split("]", 1)[0].lstrip("[").lower()
+    # 裸 IPv6 字面量（多冒号且能解析为 IP）整体保留，避免被当成 host:port 在首个冒号切断
+    # （如 quake 的 ip="2001:250:4816:83::46" 曾被切成畸形资产 "2001"/unknown）
+    if head.count(":") >= 2 and _is_ip(head):
+        return head.lower()
     return head.split(":", 1)[0].lower()
+
+
+def host_for_url(host: Any) -> str:
+    """构造 URL authority 用：IPv6 字面量必须加方括号（https://[2001:db8::1]），
+    否则 urlparse 会按冒号误切；普通 host/IPv4 原样返回。"""
+    text = str(host or "")
+    if text and ":" in text and not text.startswith("[") and _is_ip(text):
+        return f"[{text}]"
+    return text
+
+
+def bracket_ipv6_url(url: Any) -> str:
+    """集中守卫：把 URL authority 里的裸 IPv6 主机加方括号。
+
+    各源 url 可能是平台原样透传（fofa/hunter/zerozone）或代码拼接（quake），
+    任一处给出 `https://2001:db8::1` 这类未加括号的 IPv6 url，下游 urlparse 都会
+    按冒号误切（曾把 IPv6 截成畸形资产 "2001"）。在 build 阶段统一收口，避免逐源打补丁。
+    """
+    text = str(url or "")
+    if not text.startswith(("http://", "https://")):
+        return text
+    parsed = urlsplit(text)
+    bracketed = host_for_url(parsed.netloc)
+    if bracketed == parsed.netloc:
+        return text
+    return urlunsplit((parsed.scheme, bracketed, parsed.path, parsed.query, parsed.fragment))
 
 
 def normalize_port(value: Any) -> Optional[int]:
@@ -129,6 +159,8 @@ def build_normalized_asset(
     derived.pop("product", None)
     derived.pop("component", None)
     derived["sources"] = [source]
+    if derived.get("url"):
+        derived["url"] = bracket_ipv6_url(derived["url"])
 
     asset_value, asset_type = _pick_form(derived, host)
     tags = list(derived.get("tags") or [])

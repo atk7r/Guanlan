@@ -63,6 +63,12 @@ class NoiseTaggingTests(unittest.TestCase):
     def test_invalid_error_page_is_noise(self) -> None:
         self.assertIn("噪音资产", _clean_one(_asset(asset_type="url", status_code=500, title="")).tags)
 
+    def test_401_auth_wall_is_not_noise(self) -> None:
+        # 401 是鉴权墙（资源存在、需认证），即便无标题也不能当错误页打噪音；应留待验证
+        a = _clean_one(_asset(asset_type="url", source="fofa", status_code=401, title=""))
+        self.assertNotIn("噪音资产", a.tags)
+        self.assertIn("待验证", a.tags)
+
 
 class VerificationTaggingTests(unittest.TestCase):
     def test_single_source_mapping_is_pending(self) -> None:

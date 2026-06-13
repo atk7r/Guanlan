@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections import Counter
 import copy
 from datetime import datetime, timezone
+import hashlib
+import ipaddress
 import json
 from pathlib import Path
 from typing import Any, Iterable
@@ -16,6 +18,22 @@ from osint_ai.error_log import ErrorRecord
 from osint_ai.normalizers.cluster import cluster_assets
 from osint_ai.schemas import Asset
 from osint_ai.text_utils import clean_text, clean_value, is_meaningful_title
+
+
+def _compute_code_version() -> str:
+    """对本模块源码取短哈希，作为报告生成代码的版本指纹。
+
+    模块导入时计算一次。MCP 进程若仍跑改动前的旧模块，指纹保持旧值；`/mcp` 重连
+    重新导入后指纹翻新——据此可从报告产物/响应判断运行的是不是最新代码（参见
+    HANDOFF/MEMORY 记录的 MCP 旧代码问题）。
+    """
+    try:
+        return hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:12]
+    except OSError:
+        return "unknown"
+
+
+CODE_VERSION = _compute_code_version()
 
 
 # 网络层不可达原因码 -> (原因分析, 处置建议)
@@ -85,10 +103,11 @@ def write_markdown_report(
     org_scope_candidates: list[dict[str, Any]] | None = None,
 ) -> Path:
     items = [_normalize_asset(item) for item in assets]
-    layers = _layer_assets(items)
     classification_payload, classification_note = _load_classification_or_fallback(items, target, classification, classification_path)
     category_lookup = _classification_category_lookup(classification_payload)
     verdict_lookup = _classification_verdict_lookup(classification_payload)
+    # 端口扫描折叠须避让 AI 研判，故先算 verdict_lookup 再分层（AI 发过话的端口不被折叠）
+    layers = _layer_assets(items, verdict_lookup)
     error_items = _dedupe_errors(list(errors or []))
     task_items = list(tasks or [])
     output = Path(output_path)
@@ -101,6 +120,7 @@ def write_markdown_report(
         "",
         f"- 目标：{target or '未指定'}",
         f"- 执行时间：{datetime.now(timezone.utc).replace(microsecond=0).isoformat()}",
+        f"- 代码版本：{CODE_VERSION}",
         f"- 使用策略：{strategy_path or '内置规则策略'}",
         f"- 已确认可达：{len(layers['confirmed'])}",
         f"- 待验证：{len(layers['pending'])}",
@@ -135,7 +155,7 @@ def write_markdown_report(
     lines.extend(_vpn_section(vpn_clusters))
     lines.extend(_zerozone_section(zerozone_candidates))
     lines.extend(_org_scope_section(org_scope_candidates))
-    lines.extend(_classification_sections(classification_payload, classification_note, layers, items, category_lookup, target))
+    lines.extend(_classification_sections(classification_payload, classification_note, items, category_lookup, target))
     lines.extend(_error_section(error_items, task_items))
     lines.extend(
         [
@@ -341,13 +361,145 @@ def _org_scope_section(candidates: list[dict[str, Any]] | None) -> list[str]:
     return lines
 
 
-def _layer_assets(items: list[Asset]) -> dict[str, list[Asset]]:
-    # 取消按 confidence 主观权重排序，改 asset 字母序（确定性、可复现）
-    layers = {"confirmed": [], "pending": [], "low": []}
-    for item in sorted(items, key=lambda asset: str(asset.asset)):
-        layer = _asset_layer(item)
-        layers[layer].append(item)
-    return layers
+def _layer_assets(items: list[Asset], verdict_lookup: dict[str, tuple[str, str]] | None = None) -> dict[str, list[Asset]]:
+    # 取消按 confidence 主观权重排序，改 asset 字母序（确定性、可复现）。
+    # 分层后做展示去重：同一 host[:port] 的纯写法差异折叠为单行；低质量层再把
+    # 同主机的情报源端口扫描噪音折叠成一条汇总行。计数与表格同源于此，天然一致。
+    layers: dict[str, list[Asset]] = {"confirmed": [], "pending": [], "low": []}
+    for item in items:
+        layers[_asset_layer(item)].append(item)
+    result: dict[str, list[Asset]] = {}
+    for layer, members in layers.items():
+        collapsed = _collapse_writestyle(members)
+        if layer == "low":
+            collapsed = _collapse_port_sweep(collapsed, verdict_lookup)
+        result[layer] = sorted(collapsed, key=lambda asset: str(asset.asset))
+    return result
+
+
+def _display_rank(asset: Asset) -> tuple[int, int, str]:
+    """折叠组内代表选取序：有意义标题优先，其次有状态码，再按资产名定序（确定性）。"""
+    title = clean_text((asset.metadata or {}).get("title"))
+    return (0 if _meaningful_title(title) else 1, 0 if _status(asset) is not None else 1, str(asset.asset))
+
+
+def _merge_display_assets(members: list[Asset]) -> Asset:
+    """把同一 host[:port] 的多个写法变体合并为一条展示资产：保留信息最全的代表，
+    并合并标签与 真实IP/归属域名 关联字段，避免折叠丢信息。不改动原始 Asset。"""
+    representative = copy.deepcopy(min(members, key=_display_rank))
+    tags = list(representative.tags)
+    for member in members:
+        for tag in member.tags:
+            if tag not in tags:
+                tags.append(tag)
+    representative.tags = tags
+    metadata = dict(representative.metadata or {})
+    for field_name in ("real_ips", "resolved_domains"):
+        values = list(metadata.get(field_name) or [])
+        for member in members:
+            for value in (member.metadata or {}).get(field_name) or []:
+                if value not in values:
+                    values.append(value)
+        if values:
+            metadata[field_name] = values
+    representative.metadata = metadata
+    return representative
+
+
+def _collapse_writestyle(items: list[Asset]) -> list[Asset]:
+    """折叠同一 host[:port] 的纯写法差异（http/https/裸域名/url 形态）为单行。
+    空键资产不折叠，保留为独立条目。"""
+    groups: dict[str, list[Asset]] = {}
+    order: list[str] = []
+    extras: list[Asset] = []
+    for item in items:
+        key = _asset_hostport(item.asset)
+        if not key:
+            extras.append(item)
+            continue
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(item)
+    collapsed = [groups[key][0] if len(groups[key]) == 1 else _merge_display_assets(groups[key]) for key in order]
+    return collapsed + extras
+
+
+def _host_port(hostport: str) -> tuple[str, str | None]:
+    """从 _asset_hostport 结果切出 (host, port)，IPv6 感知。
+
+    纯 IP（含 IPv6，如 2001:db8::1）整体是 host、无端口，不能按冒号误切（否则多个
+    不同 IPv6 会被当成同主机 "2001" 的不同端口而错折叠）；host:port / [ipv6]:port
+    取末段数字为端口。
+    """
+    text = str(hostport or "")
+    if not text:
+        return "", None
+    try:
+        ipaddress.ip_address(text)
+        return text, None
+    except ValueError:
+        pass
+    host, sep, port = text.rpartition(":")
+    if sep and port.isdigit():
+        return host, port
+    return text, None
+
+
+def _is_noise_port(asset: Asset) -> bool:
+    """情报源端口扫描噪音：带端口、无状态码、无有意义标题（IPv6 地址不算端口）。"""
+    _, port = _host_port(_asset_hostport(asset.asset))
+    if not port or _status(asset) is not None:
+        return False
+    return not _meaningful_title(clean_text((asset.metadata or {}).get("title")))
+
+
+def _collapse_port_sweep(
+    items: list[Asset],
+    verdict_lookup: dict[str, tuple[str, str]] | None = None,
+    min_ports: int = 4,
+) -> list[Asset]:
+    """把同一主机的大量无响应端口（情报源端口扫描噪音）折叠成一条汇总行。
+    仅作用于低质量层；带状态码或有意义标题的端口仍逐条保留。
+
+    避让 AI 自主性：凡 AI 给过正交研判（reachability_verdict）的端口一律豁免、
+    逐条保留——代码只折叠 AI 完全沉默的无争议噪音，绝不吞掉 AI 的判定（含
+    needs_human / likely_real 升级），AI 语义判断永远优先。
+    """
+    verdicts = verdict_lookup or {}
+
+    def foldable(asset: Asset) -> bool:
+        return _is_noise_port(asset) and _asset_hostport(asset.asset) not in verdicts
+
+    groups: dict[str, list[Asset]] = {}
+    for item in items:
+        if foldable(item):
+            host = _host_port(_asset_hostport(item.asset))[0]
+            groups.setdefault(host, []).append(item)
+    collapse_hosts = {host for host, members in groups.items() if len(members) >= min_ports}
+    if not collapse_hosts:
+        return items
+    result: list[Asset] = []
+    emitted: set[str] = set()
+    for item in items:
+        host = _asset_hostport(item.asset).split(":", 1)[0]
+        if foldable(item) and host in collapse_hosts:
+            if host in emitted:
+                continue
+            emitted.add(host)
+            members = groups[host]
+            result.append(
+                Asset(
+                    asset=f"{host}（{len(members)} 个无响应端口）",
+                    asset_type="service",
+                    source=members[0].source,
+                    tags=sorted({tag for member in members for tag in member.tags}),
+                    metadata={"port_sweep_count": len(members)},
+                )
+            )
+        else:
+            result.append(item)
+    return result
 
 
 def _asset_layer(asset: Asset) -> str:
@@ -509,7 +661,6 @@ def _reachability_analysis(asset: Asset) -> tuple[str, str] | None:
 def _classification_sections(
     classification: dict[str, Any] | None,
     fallback_note: str | None,
-    layers: dict[str, list[Asset]],
     items: list[Asset],
     category_lookup: dict[str, str] | None,
     target: str | None,

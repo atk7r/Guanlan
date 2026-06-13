@@ -14,6 +14,7 @@ from agents.report_agent.asset_map_renderer import render_asset_map_html
 from agents.report_agent.markdown_renderer import render_markdown
 from agents.report_agent.report_summary import build_summary
 from osint_ai.ai.recon import build_recon
+from osint_ai.ai.report_writer import CODE_VERSION
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -45,12 +46,13 @@ def generate_report_from_collect_result(input_path: str | Path, classification_p
     # AI 可读测绘结果（攻击面清单）：供已授权 AI 渗透 agent 读取规划，纯确定性、不含 exploit
     recon_path = _write_json(output_dir / "recon.json", build_recon(payload, classification_path=classification_path))
     return summary | {
+        "code_version": CODE_VERSION,
         "paths": {
             "report": report_path.as_posix(),
             "asset_map": asset_map_path.as_posix(),
             "summary": summary_path.as_posix(),
             "recon": recon_path.as_posix(),
-        }
+        },
     }
 
 

@@ -189,7 +189,9 @@ def _status_int(value: object) -> int | None:
 
 def _looks_invalid(asset: Asset, title: str, status_code: int | None) -> bool:
     lowered = f"{asset.asset} {title}".lower()
-    if status_code in {400, 401, 403, 404, 500, 502, 503, 504} and not title:
+    # 401 不入此集合：401 是鉴权墙（auth wall），表示资源存在且需认证，属高关注暴露面，
+    # 与 report._asset_layer 把 401 列为确认可达状态一致；不可当作无标题错误页打成噪音。
+    if status_code in {400, 403, 404, 500, 502, 503, 504} and not title:
         return True
     return any(marker in lowered for marker in ("default backend", "page not found", "not found", "forbidden"))
 
