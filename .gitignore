@@ -65,6 +65,9 @@ dist/
 # Local machine config (use mcp.example.json as reference)
 .mcp.json
 
+# Local handoff snapshot (not published)
+HANDOFF.md
+
 # macOS / editor noise
 .DS_Store
 .claude/

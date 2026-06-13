@@ -1,4 +1,8 @@
-"""Target category normalization for local strategy memory."""
+"""Target category normalization for strategy template selection.
+
+把 target_type / target_category 归一到 strategies/<category>.json 的扁平分类，
+供 strategy_agent 选取基础策略模板。纯函数，无外部依赖。
+"""
 
 from __future__ import annotations
 

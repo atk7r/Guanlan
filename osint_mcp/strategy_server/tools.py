@@ -6,14 +6,11 @@ import json
 from pathlib import Path
 from typing import Any
 
-from agents.strategy_agent.hint_applier import apply_memory_hints as apply_hints
 from agents.strategy_agent.skill_loader import list_available_skills, load_skill_metadata, load_skill_prompt
 from agents.strategy_agent.strategy_bridge import load_strategy_file, validate_strategy_tasks
 from osint_ai.ai.ai_output_validation import validate_query_intents, validate_target_profile
 from agents.strategy_agent.strategy_generator import generate_strategy
 from agents.strategy_agent.strategy_library import load_base_strategy, render_strategy_variables
-from agents.strategy_memory_agent.taxonomy import normalize_target_category
-from osint_mcp.memory_server.tools import retrieve_strategy_hints
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -29,72 +26,9 @@ def build_strategy(target: str, size: int = 100) -> dict[str, Any]:
     return _with_query_intents(generate_strategy(target=target, size=size))
 
 
-def build_strategy_with_hints(target: str, hints: list[dict[str, Any]], size: int = 100) -> dict[str, Any]:
-    strategy = generate_strategy(target=target, size=size)
-    return _with_query_intents(apply_hints(strategy, hints))
-
-
 def build_strategy_from_template(target: str, target_type: str = "generic", size: int = 100) -> dict[str, Any]:
     strategy = _base_strategy_for_target(target=target, target_type=target_type, size=size)
     return _with_query_intents(validate_strategy_object(strategy)["strategy"])
-
-
-def build_strategy_from_memory(
-    target: str,
-    target_type: str | None = None,
-    target_category: str | None = None,
-    region: str | None = None,
-    size: int = 100,
-    limit: int = 10,
-) -> dict[str, Any]:
-    hints_result = _retrieve_memory_hints(
-        target=target,
-        target_type=target_type,
-        target_category=target_category,
-        region=region,
-        limit=limit,
-    )
-    strategy = _base_strategy_for_target(target=target, target_type=target_type or target_category or "generic", size=size)
-    strategy = apply_hints(strategy, hints_result["hints"])
-    strategy = _with_query_intents(strategy)
-    strategy["strategy_memory"] = {
-        "target_type": target_type,
-        "target_category": hints_result["target_category"],
-        "region": region,
-        "scope": hints_result["scope"],
-        "sample_runs": hints_result.get("sample_runs", 0),
-        "hint_count": hints_result["hint_count"],
-        "feature_path": hints_result.get("feature_path"),
-        "hints": hints_result["hints"],
-    }
-    return strategy
-
-
-def build_and_save_strategy_from_memory(
-    target: str,
-    target_type: str | None = None,
-    target_category: str | None = None,
-    region: str | None = None,
-    size: int = 100,
-    limit: int = 10,
-    output_path: str | None = None,
-) -> dict[str, Any]:
-    strategy = build_strategy_from_memory(
-        target=target,
-        target_type=target_type,
-        target_category=target_category,
-        region=region,
-        size=size,
-        limit=limit,
-    )
-    saved = save_strategy_object(strategy, output_path=output_path or f"output/strategy_agent/generated/{_safe_filename(target)}.iterated.json")
-    return saved | {
-        "strategy_memory": strategy.get("strategy_memory") or {},
-    }
-
-
-def apply_memory_hints(strategy: dict[str, Any], hints: list[dict[str, Any]]) -> dict[str, Any]:
-    return apply_hints(strategy, hints)
 
 
 def validate_strategy_object(strategy: dict[str, Any]) -> dict[str, Any]:
@@ -136,9 +70,8 @@ def save_strategy_object(strategy: dict[str, Any], output_path: str | None = Non
     target = str(safe.get("target") or "strategy").strip().lower().rstrip(".")
     path = _strategy_output_path(output_path, target)
     payload = dict(safe)
-    for key in ("query_intents", "strategy_memory", "memory_actions", "memory_cautions"):
-        if key in strategy:
-            payload[key] = strategy[key]
+    if "query_intents" in strategy:
+        payload["query_intents"] = strategy["query_intents"]
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     return {
@@ -164,30 +97,6 @@ def read_skill(skill_name: str, include_prompt: bool = True) -> dict[str, Any]:
     if include_prompt:
         result["prompt"] = load_skill_prompt(skill_name)
     return result
-
-
-def _retrieve_memory_hints(
-    target: str,
-    target_type: str | None,
-    target_category: str | None,
-    region: str | None,
-    limit: int,
-) -> dict[str, Any]:
-    category = normalize_target_category(target_type=target_type, target_category=target_category)
-    exact = retrieve_strategy_hints(
-        target=target,
-        target_type=target_type,
-        target_category=category,
-        region=region,
-        limit=limit,
-    )
-    if exact.get("hints"):
-        return exact | {"target_category": category, "scope": "target"}
-    regional = retrieve_strategy_hints(target_category=category, region=region, limit=limit) if region else {"hints": []}
-    if regional.get("hints"):
-        return regional | {"target_category": category, "scope": "category_region"}
-    category_result = retrieve_strategy_hints(target_category=category, limit=limit)
-    return category_result | {"target_category": category, "scope": "category"}
 
 
 def _base_strategy_for_target(target: str, target_type: str, size: int) -> dict[str, Any]:
@@ -267,11 +176,6 @@ def _intent_name(signals: list[dict[str, str]]) -> str:
     return "domain_discovery"
 
 
-def _safe_filename(value: str) -> str:
-    safe = "".join(char if char.isalnum() or char in {"-", "_", "."} else "_" for char in value.strip().lower())
-    return safe.strip("._") or "strategy"
-
-
 def _strategy_output_path(output_path: str | None, target: str) -> Path:
     if output_path:
         candidate = Path(output_path).expanduser()
@@ -279,7 +183,7 @@ def _strategy_output_path(output_path: str | None, target: str) -> Path:
             candidate = PROJECT_ROOT / candidate
         candidate = candidate.resolve()
     else:
-        candidate = (GENERATED_STRATEGY_DIR / f"{target}.memory_updated.json").resolve()
+        candidate = (GENERATED_STRATEGY_DIR / f"{target}.iterated.json").resolve()
     root = GENERATED_STRATEGY_DIR.resolve()
     if not _is_relative_to(candidate, root):
         raise ValueError("output_path must be under output/strategy_agent/generated")

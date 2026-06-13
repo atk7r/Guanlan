@@ -9,7 +9,7 @@ from typing import Any, Iterable
 
 from agents.strategy_agent.schemas import CollectionTask
 from agents.strategy_agent.strategy_bridge import validate_strategy_tasks
-from agents.strategy_memory_agent.taxonomy import normalize_target_category
+from agents.strategy_agent.taxonomy import normalize_target_category
 from osint_ai.collectors.query_builder import expand_intents, expand_zerozone_org_intents, hunter_intent_collectors
 
 

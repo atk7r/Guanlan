@@ -10,10 +10,6 @@ from unittest.mock import patch
 
 from agents.collect_agent.dev import workflow_dev
 from agents.collect_agent.full import workflow_full
-from agents.strategy_learning_agent.learner import learn_from_collect_result
-from agents.strategy_memory_agent.canonicalizer import TermResolver
-from agents.strategy_memory_agent.feature_store import empty_feature_store, update_feature_store
-from agents.strategy_memory_agent.schemas import LessonRecord
 from osint_ai.ai import report_writer
 from osint_ai.schemas import Asset
 from osint_ai.worker_pool import ExecutionSummary
@@ -37,7 +33,7 @@ def _fofa_asset(asset: str, title: str) -> Asset:
 
 
 class CollectDevDryRunTests(unittest.TestCase):
-    def test_dev_collect_to_report_learning_and_memory_without_network(self) -> None:
+    def test_dev_collect_to_report_without_network(self) -> None:
         pending = _fofa_asset("https://portal.example.edu", "Campus Portal")
         confirmed_query_hit = _fofa_asset("https://sso.example.edu", "SSO Login")
         alive_confirmed = Asset(
@@ -104,28 +100,6 @@ class CollectDevDryRunTests(unittest.TestCase):
         layers = report_writer._layer_assets(assets)
         self.assertEqual([item.asset for item in layers["confirmed"]], ["https://sso.example.edu"])
         self.assertIn("https://portal.example.edu", [item.asset for item in layers["pending"]])
-
-        lessons = learn_from_collect_result(
-            "example.edu",
-            "education",
-            payload,
-            config={
-                "keyword_candidates": ["sso", "portal"],
-                "high_value_keywords": [],
-                "max_learned_keywords": 10,
-            },
-        )
-        self.assertTrue(lessons)
-        self.assertTrue(any(lesson.metrics.confirmed == 1 for lesson in lessons))
-        self.assertTrue(any(lesson.metrics.learned_query_terms for lesson in lessons))
-
-        memory_lessons = [LessonRecord.from_dict(lesson.to_dict()) for lesson in lessons]
-        store = empty_feature_store("education")
-        updated_once = update_feature_store(store, memory_lessons, term_resolver=TermResolver(store))
-        updated_twice = update_feature_store(updated_once, memory_lessons, term_resolver=TermResolver(updated_once))
-        title_features = updated_twice["features"]["title"]
-        self.assertIn("sso", {key.lower() for key in title_features})
-        self.assertEqual(next(record["hits"] for key, record in title_features.items() if key.lower() == "sso"), 2)
 
     def test_dev_and_full_payload_shapes_match_except_mode_and_path(self) -> None:
         async def fake_dispatch(query_tasks, settings=None, writer=None, errors=None):  # noqa: ANN001

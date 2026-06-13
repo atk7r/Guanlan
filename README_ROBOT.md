@@ -30,7 +30,6 @@ git log -1 --oneline
 - 改报告：先读 `agents/report_agent/report_writer.py`、`markdown_renderer.py`、`asset_map_renderer.py`。
 - 改 MCP：先读对应 `osint_mcp/*_server/tools.py` 和 `server.py`。
 - 改策略：先读 `agents/strategy_agent/schemas.py`、`strategy_generator.py`、相关 skill。
-- 改学习/记忆：先读 `agents/strategy_learning_agent/`、`agents/strategy_memory_agent/`。
 - 改公开文档：同时检查 `README.md`、`README_ROBOT.md`、`CLAUDE.md`、`HANDOFF.md`。
 
 不要凭文件名猜用途。先搜索引用：
@@ -86,10 +85,7 @@ report_agent
   -> Markdown report
   -> asset_map.html
   -> summary.json
-
-strategy_learning_agent / strategy_memory_agent
-  -> 采集后独立学习
-  -> 不在 run_collect 内等待
+  -> recon.json（交下游已授权渗透 AI）
 ```
 
 稳定原则：
@@ -97,7 +93,7 @@ strategy_learning_agent / strategy_memory_agent
 - strategy 只决定“去哪些平台查什么 query”。
 - collect 负责“把候选资产变成可验证资产”。
 - report 负责“消费 collect JSON 并解释给人看”。
-- learning / memory 是后置优化，不是采集主链路的一部分。
+- 系统不含学习/记忆——每轮纯采集、不依赖历史经验，分析交给下游渗透 AI。
 
 ## 4. 关键文件地图
 
@@ -105,7 +101,7 @@ strategy_learning_agent / strategy_memory_agent
 
 - `main.py`：项目根 CLI 入口。
 - `apps/cli/main.py`：CLI 编排。
-- `apps/config/config.ini`：采集模式、学习开关、Hunter 代理开关。
+- `apps/config/config.ini`：采集模式、Hunter 代理开关。
 - `mcp.example.json`：MCP 配置示例，真实 `.mcp.json` 不提交。
 
 采集：
@@ -151,8 +147,6 @@ MCP：
 - `osint_mcp/collect_server/tools.py`
 - `osint_mcp/report_server/tools.py`
 - `osint_mcp/strategy_server/tools.py`
-- `osint_mcp/learning_server/tools.py`
-- `osint_mcp/memory_server/tools.py`
 
 测试：
 
@@ -179,7 +173,6 @@ MCP：
 9. report-agent.save_asset_classification
 10. report-agent.generate_report(input_path=path, classification_path=classification_path)
 11. report-agent.read_report(path=report_path)
-12. 如用户要求，再单独跑 learning / memory
 ```
 
 执行细节：
@@ -192,7 +185,6 @@ MCP：
 - 第 6 步读资产必须分页，不要直接读完整 JSON。
 - 第 7 步分类输入只能使用 compact asset summary。
 - 第 10 步 report agent 只接收路径，不接收完整 collect JSON 正文。
-- learning / memory 不塞进 run_collect。
 
 禁止事项：
 
@@ -232,18 +224,6 @@ MCP：
 
 ```powershell
 .venv\Scripts\python.exe scripts\show_collect.py <collect_json_path>
-```
-
-学习：
-
-```powershell
-.venv\Scripts\python.exe scripts\run_learning.py --target example.edu --target-type education --collect <collect_json_path>
-```
-
-dry-run 学习：
-
-```powershell
-.venv\Scripts\python.exe scripts\run_learning.py --target example.edu --target-type education --collect <collect_json_path> --no-write
 ```
 
 ## 7. 策略生成规则

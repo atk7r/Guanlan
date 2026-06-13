@@ -9,7 +9,6 @@
 - strategy / 策略模板只允许 FOFA、Quake、zerozone、hunter query。禁止把 `dns`、`real_ip`、`alive_probe` 写进策略。
 - “已确认可达”只能由本轮 `alive_probe` 判定：状态码 `200/302/401` 且标题有意义。FOFA/Quake/zerozone/hunter 单源只能是“待验证”。
 - 输出路径必须锚定项目根：`PROJECT_ROOT`、`runtime.config.OUTPUT_DIR` 或模块内固定根路径。禁止依赖 CWD。
-- `feature_store.py` 保持纯函数；配置、AI resolver 等外部依赖通过参数或回调注入。
 - 不读 `.env`，不输出完整 secret，不存 body 全文。
 - 测试使用标准库 `unittest`，不新增依赖。
 
@@ -37,16 +36,6 @@ dev = true
 - `dev = false`：运行 full workflow。
 - CLI 和 MCP 都不传 `mode`。
 
-CLI 采集后自动学习开关（默认关）：
-
-```ini
-[learning]
-auto_learn = false
-```
-
-- `auto_learn = true`：CLI（`main.py`）采集结束后自动触发 learning/memory，单目标与批量、dev/full 都触发；学习失败只告警，不影响采集结果。
-- 该开关只作用于 CLI 编排层。`run_collect_workflow` 与 MCP `run_collect` 始终保持纯采集，不读 memory、不写 lessons，不受此开关影响。
-
 ## 2. 不会卡住的 MCP 调用流程
 
 执行 MCP 时必须按“调用 -> 成功条件 -> 下一步”推进。不要在一个步骤里等待另一个 agent 的结果，不要读取完整大 JSON。
@@ -56,27 +45,26 @@ auto_learn = false
 本节是自主运营的总入口，也是被启动 agent 的操作手册。给定一个 target，agent 按下面顺序自驱跑完，不需要用户逐步介入；每一步沿用 §2.4 防卡住规则与各节的成功/失败/兜底约定。
 
 1. 环境：`collect-agent.check_env`（见 §2.1 第 1 步）。失败即停、报告，不继续。
-2. 策略生成：按 §3.1 专家组两条流产出并保存 strategy（无历史记忆走流 1 从头生成；有记忆走流 2 在 base 上优化）。
+2. 策略生成：按 §3.1 专家组流程从头产出并保存 strategy。
    - 成功 -> 得到 `strategy_path`。
-   - 失败 / `validate_strategy_object` 不过 -> 兜底（流 1 用 `build_strategy_from_template`，流 2 用 base），仍得到一份合法的 query-only strategy。
+   - 失败 / `validate_strategy_object` 不过 -> 兜底用 `build_strategy_from_template`，仍得到一份合法的 query-only strategy。
 3. 采集：`collect-agent.run_collect(target, strategy_path)`（见 §2.1 第 3 步起）。
 4. 摘要：`read_collect_json` 读 summary（§2.1 第 4–5 步），需要资产再分页。
 5. ZeroZone 候选裁定（采集结果含 `zerozone_candidates` 时执行）：ZeroZone 是威胁情报源，关联宽松，其资产已被采集层与主资产池隔离，按 `zz_relation` 标注归属度（`supplementary`/`likely_target`/`org_match`/`cross_org_candidate`）。AI 读 collect JSON 的 `zerozone_candidates`，重点裁定 `cross_org_candidate`（疑似误报，未匹配任何核心资产）：结合 `zz_evidence`（中文依据）与 `zz_signals`（risk_score/leak/counterfeit）判断是否归入报告；`supplementary` 视为核心资产补充来源、`likely_target`/`org_match` 视为待确认关联资产。不得把 `cross_org_candidate` 直接当本单位暴露面结论。报告代码已确定性渲染「ZeroZone 关联情报候选」章节，AI 裁定结果作为补充说明。
 6. 报告：**默认必跑 AI 资产分类链路**——先走 `asset_classification` skill -> `report-agent.validate_asset_classification` -> `report-agent.save_asset_classification`，再带 `classification_path` 调用 `report-agent.generate_report`（§2.1 第 6–7 步）。只有用户明确说“不要分类 / 快速出报告”时，才允许跳过分类直接 `generate_report`。分类缺失、校验反复不过或读取失败时报告必须兜底不中断（但不得用“没说要分类”当作跳过分类的理由）。
 6.5. AI 自查回填（报告含 `needs_human` 资产时执行，人工只兜底）：`reachability_verdict=needs_human` 多来自「未探测 / 探测判不了」。先让 agent 把这些 host 交 `collect-agent.reverify_hosts(input_path, hosts)` 补一次**确定性探测**（DNS/real_ip/alive_probe，不调 LLM），写出 `*_reverified.json`；补探后 200/302/401 且标题有意义的，确定性可达性层自动升「已确认可达」，真正消解。再用 reverified collect JSON 重跑分类→报告（回到第 6 步），对仍判不了的资产保留 `needs_human` 落「待人工终裁」交人工。reverify 只补探测、不改任何可信度红线。
-7. 学习（可选）：按 §2.3 单独运行 learning/memory，沉淀本轮经验供下一轮流 2 使用。
 
 要点：**AI 专家组生成策略是默认路径**；只有专家组不可用或失败才退静态模板。纯采集（跳过第 2 步策略生成）只在用户明确要求或仅做快速验证时使用。
 
-启动（headless 自主运营）：在项目根用 Claude Code headless 启动，自动加载本 CLAUDE.md 与根目录 `.mcp.json`（已注册 5 个 server）。
+启动（headless 自主运营）：在项目根用 Claude Code headless 启动，自动加载本 CLAUDE.md 与根目录 `.mcp.json`（已注册 3 个 server：collect / strategy / report）。
 
 ```powershell
 claude -p "按 CLAUDE.md §2.0 自主运营主循环执行，target=pku.edu.cn，target_type=education" `
   --permission-mode acceptEdits `
-  --allowedTools "mcp__collect-agent__*,mcp__strategy-agent__*,mcp__report-agent__*,mcp__strategy-learning-agent__*,mcp__strategy-memory-agent__*"
+  --allowedTools "mcp__collect-agent__*,mcp__strategy-agent__*,mcp__report-agent__*"
 ```
 
-允许的工具限定为这 5 个 MCP server，禁止 shell / 破坏性操作；`ANTHROPIC` 凭证只在 Claude Code 运行时，不进 MCP 工具、不进对话、不写日志。
+允许的工具限定为这 3 个 MCP server，禁止 shell / 破坏性操作；`ANTHROPIC` 凭证只在 Claude Code 运行时，不进 MCP 工具、不进对话、不写日志。
 
 ### 2.1 单目标采集
 
@@ -121,7 +109,7 @@ input: {"target": "example.com", "strategy_path": "output/strategy_agent/generat
 
 成功条件：返回 collect JSON 路径，通常在 `paths.dev_result`、`paths.full_result`、`paths.batch_result` 或同等 `paths` 字段中。  
 失败处理：报告 collector / workflow 错误摘要。  
-禁止事项：不要在这里生成报告；不要等待 learning；不要再传 `mode`。
+禁止事项：不要在这里生成报告；不要再传 `mode`。
 
 第 4 步：读取采集结果摘要
 
@@ -214,28 +202,6 @@ collect-agent.check_env
 
 不要手动读取并解析批量目标文件内容；交给工具处理。
 
-### 2.3 学习与记忆是采集后的独立动作
-
-采集完成默认不会自动学习，也不会自动写 memory。只有用户要求学习、入库、迭代策略时才执行。
-
-例外：当 `config.ini` 的 `[learning] auto_learn = true` 时，CLI（`main.py`）会在采集结束后于编排层自动调用下面的 learning workflow（单目标 + 批量，dev/full 均触发），学习失败只告警不影响采集。MCP `run_collect` 不受影响，仍需手动单独执行学习。
-
-本地 CLI：
-
-```powershell
-.venv\Scripts\python.exe scripts\run_learning.py --target example.edu --target-type education --collect <collect_json_path>
-```
-
-dry-run：
-
-```powershell
-.venv\Scripts\python.exe scripts\run_learning.py --target example.edu --target-type education --collect <collect_json_path> --no-write
-```
-
-成功条件：返回 lessons、memory 更新摘要或 canonicalization 提案。  
-失败处理：报告 learning 错误；不要重新运行 collect，除非用户明确要求。  
-禁止事项：不要把 learning 放进 `run_collect` 的等待链路里。
-
 ### 2.4 防卡住检查表
 
 - 每个 MCP 调用前说明：步骤编号、server、tool、输入、预期输出。
@@ -246,43 +212,27 @@ dry-run：
 - `run_collect` 成功后只使用返回的路径，不猜路径。
 - 大 JSON 只读 summary；资产用 `view="assets"` 分页。
 - report 只拿 collect JSON 路径；默认还要带第 6.0 步产出的 `classification_path`（仅纯采集模式可省）。不要把完整 collect JSON 正文传给 report。
-- learning/memory 只在采集后单独执行，不阻塞采集和报告。
 - 后台任务刚完成时，不要并发读取同一个大 JSON。
 
-## 3. 策略与记忆
+## 3. 策略
 
-策略侧三个独立 agent：
+策略侧只有 `strategy_agent`：生成 FOFA/Quake/zerozone/hunter query（AI 专家组 + 静态模板兜底）。系统不含学习/记忆子系统——`run_collect` 是纯采集，每轮策略从头生成或读静态模板，不依赖历史经验。
 
-- `strategy_agent`：生成 FOFA/Quake/zerozone/hunter query。
-- `strategy_learning_agent`：从本轮采集结果学习 query 与特征效果。
-- `strategy_memory_agent`：按分类存取长期特征库。
-
-采集 workflow 与学习/记忆隔离：
-
-- `run_collect` 只采集，不自动读取 memory，不自动写入 lessons。
-- 需要使用历史经验时，先由 strategy agent 读取 memory 并生成迭代策略，再把策略传给 collect。
-- 需要入库本轮经验时，采集结束后单独运行 learning/memory workflow。
-
-### 3.1 策略生成专家组工作流（两条入口）
+### 3.1 策略生成专家组工作流
 
 策略由 AI skill 专家组（生成 / 审核 / 补充）生成，由 agent 编排现有 skill 与 MCP 工具完成，不新增代码、不触采集代码、不涉及任何密钥。详见 `agents/strategy_agent/README.md`。
 
 - 生成（意图）：`query_intelligence` skill 设计抽象 `query_intents`。
 - 生成（query）：`query_generation` skill 把 intents 翻成各平台 query 字符串，**query 全部由 AI 生成**（代码 `query_builder` 降级为失败兜底；query 字符串由 `osint_ai/ai/ai_output_validation.py` 的确定性语法 linter 把关：引号/括号配对、平台字段名白名单、scope 绑定、size≤100，已硬接入 `validate_strategy_object` 与 collect 的 `validate_strategy`，AI 漏引号/越界的 query 入队前必被拦下并触发兜底）。
 - 审核：`strategy_reviewer` skill。
-- 补充：`query_intelligence` 的 Category Feature Analyst，折入 `retrieve_strategy_hints` 记忆特征与 base 策略特征。
 
 流程（每个 AI 生成步骤后调对应确定性校验工具自检，返回 `valid=false` 就按 `errors` 修正重生成，反复不过才走兜底）：
 
-- 流 1（无策略）：`target_intelligence` -> `validate_target_profile` -> `retrieve_strategy_hints` -> `query_intelligence`(base 为空) -> `validate_query_intents` -> `query_generation` -> `strategy_reviewer` -> `validate_strategy_object`(含确定性 query 语法 linter) -> `save_strategy_object` -> `run_collect`。
-- 流 2（有记忆策略）：`target_intelligence` -> `validate_target_profile` -> `build_strategy_from_memory`(得 base) -> `query_intelligence`(mode=optimize, base=记忆策略) -> `validate_query_intents` -> `query_generation` -> `strategy_reviewer` -> `validate_strategy_object`(含确定性 query 语法 linter) -> `save_strategy_object` -> `run_collect`。
+`target_intelligence` -> `validate_target_profile` -> `query_intelligence`(base 为空) -> `validate_query_intents` -> `query_generation` -> `strategy_reviewer` -> `validate_strategy_object`(含确定性 query 语法 linter) -> `save_strategy_object` -> `run_collect`。
 
-AI 输出确定性校验工具（统一返回 `{valid, errors}`，纯结构/语法/范围校验，不判断语义对错）：`validate_target_profile`、`validate_query_intents`（strategy-agent）、`validate_learning_profile`（learning-agent）、`validate_alias_map`（memory-agent）、`validate_asset_classification`（report-agent）；query 任务校验已硬接入 `validate_strategy_object`。
+AI 输出确定性校验工具（统一返回 `{valid, errors}`，纯结构/语法/范围校验，不判断语义对错）：`validate_target_profile`、`validate_query_intents`（strategy-agent）、`validate_asset_classification`、`validate_recon`（report-agent）；query 任务校验已硬接入 `validate_strategy_object`。
 
-兜底（专家组失败 / 输出非法 / 校验不过时回退，只告警不中断）：
-
-- 流 1 回退 `build_strategy_from_template`（最终保底 `generate_tasks`）。
-- 流 2 回退 `base_strategy`（记忆策略）本身。
+兜底（专家组失败 / 输出非法 / 校验不过时回退，只告警不中断）：回退 `build_strategy_from_template`，再不行按 `target_type` 读 `strategies/<category>.json` 静态模板。
 
 `strategies/` 是扁平结构，每个分类一个 JSON：
 
@@ -326,18 +276,6 @@ output/strategy_agent/generated/
 
 ```powershell
 .venv\Scripts\python.exe scripts\show_collect.py <collect_json_path>
-```
-
-学习入库：
-
-```powershell
-.venv\Scripts\python.exe scripts\run_learning.py --target <t> --target-type <ty> --collect <collect_json_path>
-```
-
-学习 dry-run：
-
-```powershell
-.venv\Scripts\python.exe scripts\run_learning.py --target <t> --target-type <ty> --collect <collect_json_path> --no-write
 ```
 
 ## 5. 可达性与报告解释
@@ -387,21 +325,7 @@ AI 资产语义分类：
 - `generate_report` 同步生成 `asset_map.html` 单文件 HTML 资产测绘架构图：数据位于文件顶部 `const data`，渲染逻辑动态生成 DOM，不依赖外部框架、图片或联网；不再渲染「高价值清单」，资产按业务类目卡片 + 第三方/旁站区块平铺，叠加可达性状态图标。
 - 项目根 `asset-mapping-viz/` 是通用“网络资产测绘结果可视化” Skill：references 负责分类/状态/desc 规则，`assets/template.html` 负责离线 HTML 渲染，`examples/data.example.json` 作为数据规范样例。换目标时只生成新的 data JSON，不改模板逻辑。
 
-## 6. 学习与语义去重
-
-term 去重两层：
-
-- 默认表层归一化：大小写、全半角、空白、技术字段版本尾巴等。
-- 可选 AI 语义合并：AI/skill 输出 `alias_map`，代码按阈值消费；代码本身不调用 LLM。入库前先调 `validate_alias_map` 自检（结构、`confidence∈[0,1]`、`canonical` 可为 null），`valid=false` 不要传入 `remember_lessons`。
-
-历史回填工具默认 dry-run：
-
-```powershell
-.venv\Scripts\python.exe scripts\backfill_feature_store_canonical.py
-.venv\Scripts\python.exe scripts\backfill_feature_store_canonical.py --category education --write
-```
-
-## 7. 验证命令
+## 6. 验证命令
 
 动手前后都跑：
 
@@ -410,7 +334,7 @@ term 去重两层：
 .venv\Scripts\python.exe -m compileall agents apps osint_ai osint_mcp runtime scripts tests main.py -q
 ```
 
-## 8. Token 纪律
+## 7. Token 纪律
 
 - 先看 `HANDOFF.md`，不要重扫全项目。
 - 读采集结果优先用 `scripts/show_collect.py` 或 MCP 分页视图。

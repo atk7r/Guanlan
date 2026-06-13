@@ -9,7 +9,6 @@ from typing import Any, Dict, List, Literal, Optional
 
 
 Priority = Literal["low", "medium", "high"]
-HintType = Literal["boost", "supplement", "downweight", "caution"]
 
 FORBIDDEN_TASK_FIELDS = {
     "command",
@@ -29,7 +28,6 @@ FORBIDDEN_TASK_FIELDS = {
 }
 
 ALLOWED_COLLECTORS = {"quake", "fofa", "zerozone", "hunter"}
-HINT_COLLECTORS = {"quake", "fofa", "zerozone", "hunter"}
 
 
 @dataclass
@@ -67,37 +65,6 @@ class CollectionTask:
         }
         raw = json.dumps(base, ensure_ascii=False, sort_keys=True)
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
-
-
-@dataclass(frozen=True)
-class StrategyHint:
-    type: HintType
-    collector: Optional[str] = None
-    pattern: Optional[str] = None
-    query: Optional[str] = None
-    query_template: Optional[str] = None
-    reason: str = ""
-    weight: float = 0.5
-    source_lessons: List[str] = field(default_factory=list)
-
-    @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "StrategyHint":
-        hint_type = str(data.get("type") or "caution")
-        if hint_type not in {"boost", "supplement", "downweight", "caution"}:
-            raise ValueError("hint.type must be boost, supplement, downweight or caution")
-        collector = data.get("collector")
-        if collector is not None and collector not in HINT_COLLECTORS:
-            raise ValueError("hint.collector must be fofa, quake, zerozone or hunter")
-        return cls(
-            type=hint_type,
-            collector=collector,
-            pattern=data.get("pattern"),
-            query=data.get("query"),
-            query_template=data.get("query_template"),
-            reason=str(data.get("reason") or ""),
-            weight=max(0.0, min(1.0, float(data.get("weight", 0.5)))),
-            source_lessons=[str(item) for item in data.get("source_lessons") or []],
-        )
 
 
 def validate_tasks(tasks: List[Dict[str, Any]]) -> List[str]:

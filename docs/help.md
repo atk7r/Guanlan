@@ -260,32 +260,22 @@ max_assets = 200         # 按唯一 canonical_key 截断（截断发生在探�
 [collect_agent.full]     # full 模式采集参数（同上）
 ...
 
-[learning]
-auto_learn = false       # true=CLI 采集后自动触发 learning/memory；MCP 不受影响
-
 [proxy.hunter]
 enabled = true           # Hunter 代理开关（见上一节）
 scheme = socks5
-
-[strategy_memory]
-surface_normalize = true          # 表层归一化（大小写/全半角/版本尾巴）
-semantic_dedup = false            # AI 语义残并，默认关、灰度开
-semantic_dedup_min_confidence = 0.85
 ```
 
 ---
 
 ## 6. MCP server 注册
 
-`.mcp.json`（项目根）已注册 5 个 server，Claude Code 在项目根启动时自动加载：
+`.mcp.json`（项目根）已注册 3 个 server，Claude Code 在项目根启动时自动加载：
 
 | server | 模块 |
 | --- | --- |
 | `collect-agent` | `osint_mcp.collect_server.server` |
 | `report-agent` | `osint_mcp.report_server.server` |
 | `strategy-agent` | `osint_mcp.strategy_server.server` |
-| `strategy-learning-agent` | `osint_mcp.learning_server.server` |
-| `strategy-memory-agent` | `osint_mcp.memory_server.server` |
 
 每个 server 都用 `.venv\Scripts\python.exe` 启动，`cwd` 锁定项目根。
 
@@ -324,9 +314,6 @@ semantic_dedup_min_confidence = 0.85
 
 # 读取采集结果摘要（不要直接 cat 大 JSON）
 .venv\Scripts\python.exe scripts\show_collect.py <collect_json_path>
-
-# 学习入库（采集后单独执行）
-.venv\Scripts\python.exe scripts\run_learning.py --target <t> --target-type <ty> --collect <collect_json_path>
 ```
 
 报告生成走 MCP / skill 链路，见 `CLAUDE.md §2.1`（默认必跑 AI 资产分类）。
